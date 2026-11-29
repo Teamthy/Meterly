@@ -285,6 +285,7 @@ UI: **More → Security** (`/security`).
 
 ## 14. Session log (newest first)
 
+- **2026-11-29: reviewer and partner pack.** `docs/partner-pack/` (README + 01 overview, 02 one-pager, 03 integration spec, 04 pilot proposal, 05 questionnaire, 06 outreach playbook, 07 reviewer cover note). Docs only; no code changed. The spec mirrors `internal/providers/heshttp/heshttp.go` (checked by reading it; if the contract changes, update the spec in the same PR). Unverified: all market, fee and competitor statements are the founder's planning estimates or assumptions and are labelled so; named companies are starting points to verify. The partner-facing simulator and conformance script that the spec promises are **planned, not built** (next engineering task, before B1). Placeholders `[FOUNDER NAME]` etc. must be filled before sending.
 - **2026-11-27: batch plan written.** `docs/prompts/MASTER_PROMPT_BATCHES.md` splits the remaining work into B0–B10 (hygiene, NDPA in three parts, partner platform in three parts, developer portal, hardening, founder-gated go-live, post-pilot). Docs only; no code changed, nothing to verify. PR #24 and #25 are merged to `main`; the "on this branch" wording in section 0 is stale and is B0's first task.
 - **2026-11-27: review of PR #24 (P0–P4) and merge.**
   - PR #24's CI was red: the pilot tests used a non-UUID operator ID.
