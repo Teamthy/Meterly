@@ -77,6 +77,26 @@ type Config struct {
 	FeatureGiftSMS              bool
 	NotificationInterval        time.Duration
 	NotificationHMACRetention   time.Duration
+	RetentionOTP                time.Duration
+	RetentionChallenge          time.Duration
+	RetentionSession            time.Duration
+	RetentionIdempotency        time.Duration
+	RetentionRiskObservation    time.Duration
+	RetentionSupport            time.Duration
+	RetentionFinancial          time.Duration
+	RetentionBatchSize          int
+	RetentionDryRun             bool
+	RetentionInterval           time.Duration
+	DataExportTTL               time.Duration
+	DataExportInterval          time.Duration
+	DataExportBatchSize         int
+	AccountErasureCooling       time.Duration
+	AccountErasureInterval      time.Duration
+	AccountErasureBatchSize     int
+	FeatureAccountErasure       bool
+	FeaturePartnerAPI           bool
+	FeaturePartnerFloat         bool
+	RatePartnerPerMin           int
 
 	// Authentication: "dev" (bearer token = subject) or "oidc".
 	AuthMode        string
@@ -266,6 +286,29 @@ func Load(getenv func(string) string) (Config, error) {
 	c.WhatsAppBaseURL = strings.TrimSpace(getenv("WHATSAPP_BASE_URL"))
 	c.NotificationInterval = dur("NOTIFICATION_INTERVAL", 2*time.Second)
 	c.NotificationHMACRetention = dur("NOTIFICATION_HMAC_RETENTION", 365*24*time.Hour)
+	c.RetentionOTP = dur("RETENTION_OTP", 7*24*time.Hour)
+	c.RetentionChallenge = dur("RETENTION_CHALLENGE", 7*24*time.Hour)
+	c.RetentionSession = dur("RETENTION_SESSION", 90*24*time.Hour)
+	c.RetentionIdempotency = dur("RETENTION_IDEMPOTENCY", 30*24*time.Hour)
+	c.RetentionRiskObservation = dur("RETENTION_RISK_OBSERVATION", 90*24*time.Hour)
+	c.RetentionSupport = dur("RETENTION_SUPPORT", 730*24*time.Hour)
+	c.RetentionFinancial = dur("RETENTION_FINANCIAL", 7*365*24*time.Hour)
+	c.RetentionBatchSize = int(integer("RETENTION_BATCH_SIZE", 500))
+	c.RetentionInterval = dur("RETENTION_INTERVAL", time.Hour)
+	c.DataExportTTL = dur("DATA_EXPORT_TTL", 24*time.Hour)
+	c.DataExportInterval = dur("DATA_EXPORT_INTERVAL", 5*time.Second)
+	c.DataExportBatchSize = int(integer("DATA_EXPORT_BATCH_SIZE", 20))
+	c.AccountErasureCooling = dur("ACCOUNT_ERASURE_COOLING", 7*24*time.Hour)
+	c.AccountErasureInterval = dur("ACCOUNT_ERASURE_INTERVAL", 5*time.Second)
+	c.AccountErasureBatchSize = int(integer("ACCOUNT_ERASURE_BATCH_SIZE", 20))
+	switch strings.ToLower(strings.TrimSpace(getenv("RETENTION_DRY_RUN"))) {
+	case "", "false", "0":
+		c.RetentionDryRun = false
+	case "true", "1":
+		c.RetentionDryRun = true
+	default:
+		errs = append(errs, fmt.Errorf("RETENTION_DRY_RUN: must be true or false"))
+	}
 
 	// FEATURE_GIFT_SMS defaults to false everywhere until legal sign-off.
 	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_GIFT_SMS"))) {
@@ -402,6 +445,36 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		errs = append(errs, fmt.Errorf("FEATURE_HOUSEHOLDS: must be true or false"))
 	}
+	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_ACCOUNT_ERASURE"))) {
+	case "":
+		c.FeatureAccountErasure = c.Mode == Dev
+	case "true", "1":
+		c.FeatureAccountErasure = true
+	case "false", "0":
+		c.FeatureAccountErasure = false
+	default:
+		errs = append(errs, fmt.Errorf("FEATURE_ACCOUNT_ERASURE: must be true or false"))
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_PARTNER_API"))) {
+	case "":
+		c.FeaturePartnerAPI = c.Mode == Dev
+	case "true", "1":
+		c.FeaturePartnerAPI = true
+	case "false", "0":
+		c.FeaturePartnerAPI = false
+	default:
+		errs = append(errs, fmt.Errorf("FEATURE_PARTNER_API: must be true or false"))
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_PARTNER_FLOAT"))) {
+	case "":
+		c.FeaturePartnerFloat = c.Mode == Dev
+	case "true", "1":
+		c.FeaturePartnerFloat = true
+	case "false", "0":
+		c.FeaturePartnerFloat = false
+	default:
+		errs = append(errs, fmt.Errorf("FEATURE_PARTNER_FLOAT: must be true or false"))
+	}
 	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_RISK_ENGINE"))) {
 	case "":
 		c.FeatureRiskEngine = c.Mode == Dev || c.Mode == Staging
@@ -483,6 +556,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.RateWebhooksPerMin = int(integer("RATE_LIMIT_WEBHOOKS_PER_MIN", 600))
 	c.RatePublicPayPerMin = int(integer("RATE_LIMIT_PUBLIC_PAY_PER_MIN", 60))
 	c.RatePublicLinkPerMin = int(integer("RATE_LIMIT_PUBLIC_LINK_PER_MIN", 10))
+	c.RatePartnerPerMin = int(integer("RATE_LIMIT_PARTNER_PER_MIN", 60))
 	c.ClientIPHeader = getenv("CLIENT_IP_HEADER")
 	c.RedisURL = strings.TrimSpace(getenv("REDIS_URL"))
 

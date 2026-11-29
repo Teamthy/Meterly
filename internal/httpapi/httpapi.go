@@ -28,6 +28,7 @@ import (
 	"github.com/teamthy/meterly/internal/observability"
 	"github.com/teamthy/meterly/internal/offline"
 	"github.com/teamthy/meterly/internal/orchestrator"
+	"github.com/teamthy/meterly/internal/partners"
 	"github.com/teamthy/meterly/internal/providers"
 	"github.com/teamthy/meterly/internal/providers/mock"
 	"github.com/teamthy/meterly/internal/ratelimit"
@@ -46,6 +47,7 @@ type Limits struct {
 	WebhooksPerMinute     int // per client IP
 	PublicPayPerMinute    int // per client IP: public Pay-for-Me views, checkouts and status polls
 	PublicLinkPerMinute   int // per link code: public Pay-for-Me checkout attempts
+	PartnerPerMinute      int // per partner id: partner API
 	// ClientIPHeader, when set (e.g. "X-Forwarded-For"), takes the client IP
 	// from the right-most value of that header, which the trusted proxy
 	// appended. Leave empty when not behind a proxy.
@@ -68,24 +70,31 @@ type Server struct {
 	Ready         func(context.Context) error
 	Limits        Limits
 	// NewLimiter, when set, builds shared (e.g. Redis) buckets. Nil = in-process.
-	NewLimiter         func(name string, perMinute, burst int) ratelimit.Limiter
-	PayForMeDisabled   bool
-	SplitMeterDisabled bool
-	AutoPowerDisabled  bool
-	PowerDeskDisabled  bool
-	USSDDisabled       bool
-	WhatsAppDisabled   bool
-	SupportDisabled    bool
-	HouseholdsDisabled bool
-	PublicBaseURL      string
+	NewLimiter           func(name string, perMinute, burst int) ratelimit.Limiter
+	PayForMeDisabled     bool
+	SplitMeterDisabled   bool
+	AutoPowerDisabled    bool
+	PowerDeskDisabled    bool
+	USSDDisabled         bool
+	WhatsAppDisabled     bool
+	SupportDisabled      bool
+	HouseholdsDisabled   bool
+	PublicBaseURL        string
+	ExportTTL            time.Duration
+	ErasureDisabled      bool
+	ErasureCooling       time.Duration
+	PartnerDisabled      bool
+	PartnerFloatDisabled bool
+	PartnerEnvironment   string // SANDBOX | PRODUCTION; empty = SANDBOX
+	Partners             *partners.Engine
 	// Dev enables /v1/dev/* simulation endpoints. Never enable in production.
 	Dev         bool
 	DevPay      *mock.Payments
 	DevRemote   *mock.RemoteCredit
 	DevReadings *mock.MeterReadings
 
-	writes, authFails, hooks, publicPay, publicLink ratelimit.Limiter
-	patterns                                        []string
+	writes, authFails, hooks, publicPay, publicLink, partnerLim ratelimit.Limiter
+	patterns                                                    []string
 }
 
 type patternMux struct {
@@ -143,6 +152,24 @@ func (s *Server) Routes() http.Handler {
 	pubLinkRate := orDefault(s.Limits.PublicLinkPerMinute, 10)
 	s.publicPay = newLim("public-pay", pubPayRate, min(pubPayRate, max(20, pubPayRate/3)))
 	s.publicLink = newLim("public-link", pubLinkRate, min(pubLinkRate, max(5, pubLinkRate/2)))
+	partnerRate := orDefault(s.Limits.PartnerPerMinute, partners.DefaultRatePerMinute)
+	s.partnerLim = newLim("partner", partnerRate, min(partnerRate, max(5, partnerRate/3)))
+	if s.Partners != nil {
+		if s.Partners.Environment == "" {
+			env := s.PartnerEnvironment
+			if env == "" {
+				env = partners.EnvSandbox
+			}
+			s.Partners.Environment = env
+		}
+		if s.Partners.Repo == nil && s.O != nil && s.O.Store() != nil {
+			s.Partners.Repo = s.O.Store().Repos().Partners()
+		}
+		if s.Partners.Box == nil && s.O != nil {
+			s.Partners.Box = s.O.Box()
+		}
+	}
+	s.Auth = auth.PartnerThen(s.Auth, s.Partners)
 
 	mux := &patternMux{ServeMux: http.NewServeMux()}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
@@ -179,6 +206,13 @@ func (s *Server) Routes() http.Handler {
 
 	mux.Handle("GET /v1/me/notification-preferences", user(s.getNotificationPreferences))
 	mux.Handle("PUT /v1/me/notification-preferences", write(s.putNotificationPreferences))
+	mux.Handle("GET /v1/me/consents", user(s.getConsents))
+	mux.Handle("POST /v1/me/consents/withdraw", write(s.withdrawConsent))
+	mux.Handle("POST /v1/me/data-export", write(s.createDataExport))
+	mux.Handle("GET /v1/me/data-export/{export_id}", user(s.getDataExport))
+	mux.Handle("GET /v1/me/data-export/{export_id}/download", user(s.downloadDataExport))
+	mux.Handle("POST /v1/me/delete-account", write(s.createDeleteAccount))
+	mux.Handle("POST /v1/me/delete-account/cancel", write(s.cancelDeleteAccount))
 
 	mux.Handle("POST /v1/payment-requests", write(s.createPaymentRequest))
 	mux.Handle("GET /v1/payment-requests", user(s.listPaymentRequests))
@@ -213,6 +247,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/notifications/inbound/{provider}", s.limited(s.hooks, s.notificationInbound))
 
 	s.adminRoutes(mux)
+	s.partnerRoutes(mux)
 
 	if s.Dev {
 		mux.HandleFunc("GET /v1/dev/console", s.devConsole)
@@ -336,6 +371,10 @@ func (s *Server) authed(role auth.Role, isWrite bool) func(http.HandlerFunc) htt
 					tooMany(w, wait)
 					return
 				}
+				writeErr(w, 401, "UNAUTHENTICATED", "authentication required")
+				return
+			}
+			if p.IsPartner() {
 				writeErr(w, 401, "UNAUTHENTICATED", "authentication required")
 				return
 			}
@@ -1003,8 +1042,35 @@ func (s *Server) mapErr(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, 503, "PROVIDER_UNAVAILABLE", "provider temporarily disabled")
 	case errors.Is(err, risk.ErrNotFound), errors.Is(err, disputes.ErrNotFound):
 		writeErr(w, 404, "NOT_FOUND", "not found")
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, partners.ErrNotFound), errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "NOT_FOUND", "not found")
+	case errors.Is(err, partners.ErrSameApprover):
+		writeErr(w, 409, "SAME_APPROVER", "a different operator must approve")
+	case errors.Is(err, partners.ErrReceiptConflict):
+		writeErr(w, 409, "RECEIPT_CONFLICT", "this bank receipt was already recorded with different details")
+	case errors.Is(err, partners.ErrNotPendingTopup):
+		writeErr(w, 409, "INVALID_REQUEST", "top-up is not pending")
+	case errors.Is(err, partners.ErrFloatConflict):
+		writeErr(w, 409, "FLOAT_CONFLICT", "float was updated concurrently; retry")
+	case errors.Is(err, orchestrator.ErrInsufficientFloat):
+		writeErr(w, 409, "INSUFFICIENT_FLOAT", "partner float is too low for this purchase")
+	case errors.Is(err, orchestrator.ErrPartnerDailyCap):
+		writeErr(w, 429, "DAILY_CAP", "partner daily value cap reached")
+	case errors.Is(err, orchestrator.ErrPartnerRefConflict):
+		writeErr(w, 409, "PARTNER_REF_CONFLICT", "partner_ref already used")
+	case errors.Is(err, orchestrator.ErrPartnerRef), errors.Is(err, orchestrator.ErrReceiptRef),
+		errors.Is(err, orchestrator.ErrPartnerMeter):
+		writeErr(w, 400, "INVALID_REQUEST", err.Error())
+	case errors.Is(err, partners.ErrNotActive), errors.Is(err, partners.ErrNotPending):
+		writeErr(w, 409, "PARTNER_PENDING", "partner is not active")
+	case errors.Is(err, partners.ErrAlreadyActive):
+		writeErr(w, 409, "INVALID_REQUEST", "partner is already active")
+	case errors.Is(err, partners.ErrSuspended):
+		writeErr(w, 409, "ACCOUNT_SUSPENDED", "partner is suspended")
+	case errors.Is(err, partners.ErrInvalidScope), errors.Is(err, partners.ErrInvalidEnv), errors.Is(err, partners.ErrInvalidInput):
+		writeErr(w, 400, "INVALID_REQUEST", err.Error())
+	case errors.Is(err, partners.ErrKeyRevoked), errors.Is(err, partners.ErrKeyExpired):
+		writeErr(w, 409, "INVALID_REQUEST", err.Error())
 	case errors.Is(err, tx.ErrNotFound):
 		writeErr(w, 404, "TRANSACTION_NOT_FOUND", "transaction not found")
 	case errors.Is(err, tx.ErrInvalidTransition), errors.Is(err, tx.ErrConflict):

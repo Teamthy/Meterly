@@ -25,6 +25,8 @@ tags:
     description: Quotes, purchases, server-side payment verification, STS token retrieval, local copy tracking and receipts.
   - name: Notifications
     description: Account notification preferences and provider inbound webhooks.
+  - name: Privacy
+    description: NDPA consent ledger, withdrawal, and subject-access data export.
   - name: PaymentRequests
     description: Shareable Pay-for-Me electricity request links, guest checkout and token-free payer status.
   - name: Pots
@@ -43,6 +45,8 @@ tags:
     description: Device passkeys (WebAuthn / platform biometrics), sessions, user profile, settings and stateful onboarding.
   - name: Admin
     description: Operator and administrator investigation, reconciliation, audited token reveal, refunds and provider switches (OIDC + MFA required outside dev).
+  - name: Partners
+    description: Approved-partner identity and API keys (B4). Purchase, float and webhook routes land in later batches.
 
 paths:
   /healthz:
@@ -1103,6 +1107,227 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /v1/me/consents:
+    get:
+      operationId: getConsents
+      tags: [Privacy]
+      summary: List the authenticated user's consents (transactional and marketing) plus withdrawal history
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: Current consents per purpose and channel, with history.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsentLedger"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /v1/me/consents/withdraw:
+    post:
+      operationId: withdrawConsent
+      tags: [Privacy]
+      summary: Withdraw consent for a purpose and channel; takes effect on the next send
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsentWithdrawRequest"
+      responses:
+        "200":
+          description: Updated consent ledger.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsentLedger"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/me/data-export:
+    post:
+      operationId: createDataExport
+      tags: [Privacy]
+      summary: Request a subject-access archive (step-up, rate-limited, one job per UTC day)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "201":
+          description: Export job created (PENDING). Poll GET until READY, then download once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataExportJob"
+        "200":
+          description: Existing job for today returned (idempotent).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataExportJob"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/me/data-export/{export_id}:
+    get:
+      operationId: getDataExport
+      tags: [Privacy]
+      summary: Get the status of a data-export job
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: export_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: Export job status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataExportJob"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/me/data-export/{export_id}/download:
+    get:
+      operationId: downloadDataExport
+      tags: [Privacy]
+      summary: Download a READY archive once; the ciphertext is then deleted
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: export_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Export-Token
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Single-use download token from the create/status response.
+        - name: token
+          in: query
+          required: false
+          schema:
+            type: string
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: JSON archive. Never includes STS tokens or raw meter numbers.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataExportArchive"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "410":
+          description: Link already used or expired.
+
+  /v1/me/delete-account:
+    post:
+      operationId: createDeleteAccount
+      tags: [Privacy]
+      summary: Start a 7-day cooling-off before personal data is erased (step-up)
+      description: |
+        Sign-in remains allowed during cooling-off. After the cooling-off the
+        worker anonymises financial rows onto a tombstone user and deletes
+        identity. Optional `reason` is accepted and discarded (not stored, not
+        audited).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        "201":
+          description: Cooling-off started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErasureJob"
+        "200":
+          description: Existing open erasure request returned (idempotent).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErasureJob"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/me/delete-account/cancel:
+    post:
+      operationId: cancelDeleteAccount
+      tags: [Privacy]
+      summary: Cancel a pending account deletion during cooling-off
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: Cooling-off cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErasureJob"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /v1/payments/webhooks/{provider}:
     parameters:
@@ -2670,6 +2895,736 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /v1/admin/partners:
+    get:
+      operationId: adminListPartners
+      tags: [Admin]
+      summary: List partners
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: Partners.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: adminCreatePartner
+      tags: [Admin]
+      summary: Create a partner (operator, step-up, reason). Sandbox becomes ACTIVE; production stays PENDING until two-person activation.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "201":
+          description: Created partner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}:
+    get:
+      operationId: adminGetPartner
+      tags: [Admin]
+      summary: Partner detail
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Partner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/activate:
+    post:
+      operationId: adminActivatePartner
+      tags: [Admin]
+      summary: Activate a partner. Production requires two different operators.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: Partner after propose or activate.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/suspend:
+    post:
+      operationId: adminSuspendPartner
+      tags: [Admin]
+      summary: Suspend a partner. Keys fail immediately.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: Suspended partner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/keys:
+    get:
+      operationId: adminListPartnerKeys
+      tags: [Admin]
+      summary: List partner API key prefixes (never the secret)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Key metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: adminIssuePartnerKey
+      tags: [Admin]
+      summary: Issue a partner API key. The plaintext secret is returned once.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "201":
+          description: Issued key including secret.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/keys/{key_id}/rotate:
+    post:
+      operationId: adminRotatePartnerKey
+      tags: [Admin]
+      summary: Rotate a partner API key with an overlap window
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: key_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "201":
+          description: New key including secret.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/keys/{key_id}/revoke:
+    post:
+      operationId: adminRevokePartnerKey
+      tags: [Admin]
+      summary: Revoke a partner API key immediately
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: key_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: Revoked key metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/usage:
+    get:
+      operationId: adminGetPartnerUsage
+      tags: [Admin]
+      summary: Daily partner usage counters (request count and B5 value_minor)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          schema:
+            type: string
+        - name: to
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Usage rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/float:
+    get:
+      operationId: adminGetPartnerFloat
+      tags: [Admin]
+      summary: Partner float available balance
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Float balance.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/admin/partners/{id}/float/topups:
+    post:
+      operationId: adminProposePartnerFloatTopup
+      tags: [Admin]
+      summary: Propose a two-person partner float top-up against a bank receipt
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "201":
+          description: Proposed (or idempotent replay of the same receipt).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/admin/partners/{id}/float/topups/{topup_id}/approve:
+    post:
+      operationId: adminApprovePartnerFloatTopup
+      tags: [Admin]
+      summary: Approve a partner float top-up (must be a different operator)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: topup_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: Approved top-up; ledger posted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/admin/partners/{id}/float/topups/{topup_id}/reject:
+    post:
+      operationId: adminRejectPartnerFloatTopup
+      tags: [Admin]
+      summary: Reject a pending partner float top-up
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: topup_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: Rejected top-up.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/partner/me:
+    get:
+      operationId: partnerMe
+      tags: [Partners]
+      summary: Identity of the calling partner API key
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: Partner identity and scopes.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/partner/meters/validate:
+    post:
+      operationId: partnerValidateMeter
+      tags: [Partners]
+      summary: Validate a meter number with the vending provider
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Validation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/partner/quotes:
+    post:
+      operationId: partnerCreateQuote
+      tags: [Partners]
+      summary: Price an electricity purchase against partner float
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "201":
+          description: Quote.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/partner/purchases:
+    post:
+      operationId: partnerCreatePurchase
+      tags: [Partners]
+      summary: Debit partner float and vend (Idempotency-Key and partner_ref required)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Idempotent replay of an existing purchase.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "201":
+          description: Purchase created; payment is CONFIRMED from float.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    get:
+      operationId: partnerLookupPurchase
+      tags: [Partners]
+      summary: Look up a purchase by partner_ref
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: partner_ref
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Purchase.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/partner/purchases/{id}:
+    get:
+      operationId: partnerGetPurchase
+      tags: [Partners]
+      summary: Get a purchase by id (token only if the key may see it)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Purchase.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/partner/float:
+    get:
+      operationId: partnerGetFloat
+      tags: [Partners]
+      summary: Available partner float
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CorrelationIDHeader"
+      responses:
+        "200":
+          description: Float balance.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /v1/admin/disputes:
     get:
@@ -4648,6 +5603,20 @@ components:
         - NOT_PENDING_APPROVAL
         - READING_UNAVAILABLE
         - STEP_UP_REQUIRED
+        - UNAVAILABLE
+        - EXPORT_EXPIRED
+        - EXPORT_USED
+        - EXPORT_NOT_READY
+        - ACCOUNT_ERASED
+        - ERASURE_NOT_PENDING
+        - SCOPE_DENIED
+        - SAME_APPROVER
+        - PARTNER_PENDING
+        - INSUFFICIENT_FLOAT
+        - RECEIPT_CONFLICT
+        - PARTNER_REF_CONFLICT
+        - DAILY_CAP
+        - FLOAT_CONFLICT
         - INTERNAL_ERROR
 
     ErrorEnvelope:
@@ -5314,6 +6283,107 @@ components:
           type: boolean
         whatsapp:
           type: boolean
+
+    ConsentLedger:
+      type: object
+      required: [current, history]
+      additionalProperties: false
+      properties:
+        current:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsentRecord"
+        history:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsentRecord"
+
+    ConsentRecord:
+      type: object
+      required: [purpose, channel, status]
+      additionalProperties: false
+      properties:
+        purpose:
+          type: string
+          enum: [TRANSACTIONAL, MARKETING]
+        channel:
+          type: string
+          enum: [SMS, EMAIL, WHATSAPP]
+        status:
+          type: string
+          enum: [GRANTED, WITHDRAWN]
+        source:
+          type: string
+        at:
+          type: string
+          format: date-time
+
+    ConsentWithdrawRequest:
+      type: object
+      required: [purpose, channel]
+      additionalProperties: false
+      properties:
+        purpose:
+          type: string
+          enum: [TRANSACTIONAL, MARKETING]
+        channel:
+          type: string
+          enum: [SMS, EMAIL, WHATSAPP]
+
+    DataExportJob:
+      type: object
+      required: [export_id, status]
+      additionalProperties: false
+      properties:
+        export_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, READY, DOWNLOADED, EXPIRED, FAILED]
+        day:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        downloaded_at:
+          type: string
+          format: date-time
+        download_token:
+          type: string
+          description: Shown while PENDING or READY; required to download.
+
+    DataExportArchive:
+      type: object
+      additionalProperties: true
+      description: Subject-access JSON. Profile, masked meters, token-free receipts, consents, preferences, own households (no other members' contacts), own support threads, security events. No STS tokens or raw meter numbers.
+
+    ErasureJob:
+      type: object
+      required: [erasure_id, status, due_at]
+      additionalProperties: false
+      properties:
+        erasure_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [COOLING_OFF, CANCELLED, READY, RUNNING, COMPLETED, BLOCKED, FAILED]
+        due_at:
+          type: string
+          format: date-time
+        block_code:
+          type: string
+          description: Machine code when status is BLOCKED (open_dispute, unresolved_transaction, pot_with_funds, unpaid_obligation).
+        cancelled_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
 
     AdminReasonRequest:
       type: object

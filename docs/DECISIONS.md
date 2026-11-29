@@ -22,9 +22,45 @@ Defaults chosen where the spec left room, or where a decision depends on a comme
 - **Users are created on first sight** from the identity-provider subject (`users.external_id`), so foreign keys hold from day one. M4 replaces dev auth with OIDC; the mapping stays the same.
 - **Provider and DisCo reference rows are upserted outside the caller's transaction** and cached, so a rollback can't leave a cached ID pointing at nothing.
 
+## NDPA data map, consent and retention (B1)
+
+- **Data map** lives in `docs/PRIVACY_ENGINEERING.md` and `internal/privacy.Columns()`. A test walks the migration chain and fails if a new column named like `email`/`phone`/`name`/`address`/`ip`/`msisdn` is not registered.
+- **Transactional vs marketing.** `notification_preferences` remain the current transactional flags (SMS/email on, WhatsApp off by default). Marketing is opt-in (default withdrawn). `consents` is append-only history. Withdrawal of transactional consent also writes `opt_outs` for the user's destination HMAC so the next send is suppressed immediately.
+- **Retention periods are engineering defaults pending legal sign-off** (HANDOFF §9). Financial rows are `ANONYMISE` with a 7-year default; the B1 job never deletes them. Operational DELETE: OTPs/challenges 7 days, sessions 90 days after expiry, completed idempotency keys 30 days, risk observations 90 days, closed support threads 2 years, notification destination HMACs 365 days. All overridable via `RETENTION_*` / `NOTIFICATION_HMAC_RETENTION`.
+- **Legal holds** (`legal_holds`) skip that user's rows in every DELETE policy. Open disputes should be recorded as a hold by operators (no automatic hold yet).
+- **Audit:** one `retention_runs` row and one `audit_events` row per job, counts only, no PII.
+- **B4 partners** uses `0028_*.sql`; B1 took `0025_privacy.sql`; B2 took `0026_data_export.sql`; B3 took `0027_account_erasure.sql`.
+
+## NDPA subject-access export (B2)
+
+- **One job per user per UTC day.** A second `POST /v1/me/data-export` while PENDING/READY/DOWNLOADED/EXPIRED returns the existing job. FAILED jobs may be retried the same day.
+- **Async.** POST returns PENDING; the worker (`data-export` loop) builds and encrypts the JSON. Tests call `dataexport.Process` directly.
+- **Download is single-use and expires (24h).** Token is stored encrypted + HMAC; `Cache-Control: no-store`. After download or expiry the ciphertext is cleared.
+- **Archive contents** are the data subject's: decrypted email/phone, masked meters, token-free receipts, consents, preferences, own households (name + own role + masked meters; no other members), own payment requests **without** guest payer ciphertext, own support threads (server-sealed AGENT/SYSTEM plaintext; HUMAN E2E is flagged, not decrypted — the server never holds that plaintext), security events (no IP HMAC).
+- **Isolation:** another user's email, meter number, token, support body, or user id must not appear.
+- **Step-up:** `security.ActionDataExport` is a gated action. Dev/OIDC bearers without a passkey session still work (fail-open, same as TOKEN_READ).
+
+## NDPA account erasure (B3)
+
+- **Cooling-off** is 7 days (`ACCOUNT_ERASURE_COOLING`). `POST /v1/me/delete-account` (step-up) starts it; `POST /v1/me/delete-account/cancel` only while `COOLING_OFF`. Sign-in stays allowed; `GET /v1/me` includes the pending job. Optional `reason` is accepted and **discarded** (not stored, not in audit).
+- **Tombstone** user `00000000-0000-0000-0000-00000000e5ed` (`tombstone:erasure`, status `ERASED`) receives financial FKs. Books are never deleted. `FEATURE_ACCOUNT_ERASURE` defaults on in `MODE=dev`.
+- **Resumable job** (`account-erasure` worker): steps `financial → identity → memberships → support → notify → cards → exports`. Each step commits with `erasure_requests.step` so a crash resumes. Re-running a `COMPLETED` job is a no-op.
+- **Anonymise:** quotes/txns/gifts/token shares/pots/contributions/payment requests re-point to the tombstone; gift/pot/request ciphertext is cleared. Payments, refunds, disputes and ledger rows have no user FK and stay as-is.
+- **Delete:** contacts, passkeys, sessions, challenges, security events, notification prefs, consents, legal holds, support threads, phone links, OTPs, conversation sessions, AutoPower rules (cancel) and saved cards (soft-delete + wipe ciphertext).
+- **Shared meters:** if another active grant exists on the meter, `customer_name`/`address` stay; otherwise they are cleared, then the subject's grants are revoked.
+- **Pay-for-Me history for others:** guest `transaction_payers` ciphertext is **kept** (it is the payer's data, not the requester's). The request itself is re-pointed to the tombstone.
+- **Blocks** (job → `BLOCKED`, audited code only): open/reminded dispute; txn `MANUAL_REVIEW` or `RECONCILIATION_PENDING` (no `UNKNOWN` overall status); pot `FUNDED`/`ALLOCATING`/`REFUNDING` or `OPEN` with paid funds; unpaid obligation (OPEN payment request or paid contribution on an unsettled pot).
+- **Paystack authorization revoke** is not implemented — no documented revoke API in-repo. TODO and ask. Local saved methods are still deleted.
+- **Re-register:** email/phone HMACs are nulled so the same contacts can be stored on a new user. `external_id` becomes `erased:{id}` so the same IdP subject creates a fresh user.
+- **Export of an erased user** fails (`ACCOUNT_ERASED` / export job `FAILED` `account_erased`).
+- **Audit:** `erasure.request` / `erasure.cancel` / `erasure.blocked` / `erasure.completed` with status/code/step counts only. No reason text, email, or name.
+- **B4 partners** uses `0028_*.sql`.
+
 ## Chart of accounts (P2 settlement)
 
-Illustrative CoA from spec §9.5, extended for daily Paystack settlement and VTpass wallet recon. **Fee and commission treatment is a founder/finance default** and must be revisited against the live merchant contract; the engine never invents a split.
+Illustrative CoA from spec §9.5, extended for daily Paystack settlement and VTpass wallet recon.
+
+**Pending founder/finance decision:** how to post Paystack fees, VTpass commission, and VAT on the convenience fee. Until signed off, use the default table below (`PSP_FEES_EXPENSE` only when a settlement batch balances; `VENDOR_COMMISSION_INCOME` never posted implicitly). Flagged in HANDOFF §9. The engine never invents a split.
 
 | Account | Type | Role | Default posting |
 |---|---|---|---|
@@ -476,6 +512,37 @@ One command proves each adapter against that provider's real sandbox, and only w
 ### Sandbox findings
 
 None yet — no founder sandbox keys in this environment. Every provider is **not certified**. Differences found later against a real sandbox must change the fake, add a regression test, and land here.
+
+## Partner platform identity (B4)
+
+- **HMAC-SHA256, not Argon2id.** Partner secrets are 32 cryptographically random bytes (`mtr_test_` / `mtr_live_` + base64url). Lookup is by a short prefix; verification is `Box.Hash("partner-key:"+secret)` with constant-time compare — the same construction as `mls_` sessions. Argon2id would add per-request latency without helping high-entropy keys.
+- **Plaintext is shown once** on issue/rotate and is never a column, log field or audit metadata. List/get return prefix, scopes and timestamps only.
+- **Sandbox create is ACTIVE** (one operator). **Production create is PENDING**; activation is two-person (proposer cannot approve), matching reconciliation adjustments.
+- **Keys work only while the partner is ACTIVE** and the key environment matches both the partner and `PROVIDER_ENVIRONMENT`. Suspended partners fail at once. Daily value cap is stored (`daily_value_cap_minor`) and **enforced in B5** (0 = unlimited).
+- **`FEATURE_PARTNER_API`** defaults on in `MODE=dev`, off otherwise. Disabled routes are `404 FEATURE_DISABLED`.
+- **B5** mounts `/v1/partner/meters|quotes|purchases|float`. B4 exposes `GET /v1/partner/me` plus the admin surface, and keeps the scope catalogue in `partners.RouteCatalog()` so the matrix exists now.
+
+## Partner float and purchase API (B5)
+
+**Founder default: prefunded.** Partners buy only against float they have already lodged. There is no postpaid / invoice path in this batch.
+
+**Holding partner float is a regulatory question.** CBN/NCC review of whether Meterly may hold partner prefunding is not signed off. Until it is:
+
+- **`FEATURE_PARTNER_FLOAT`** defaults on in `MODE=dev`, **off otherwise**. When off, top-up and purchase routes return `404 FEATURE_DISABLED`; validate/quote still work so integrations can be built.
+- Books use a single CoA liability `PARTNER_FLOAT` plus a per-partner subledger (`partner_float.available_minor`). The global account is not a per-partner balance.
+
+| Event | Debit | Credit |
+|---|---|---|
+| Top-up (approved bank receipt) | `CASH_AT_BANK` | `PARTNER_FLOAT` |
+| Quote accepted / purchase created | `PARTNER_FLOAT` | `CUSTOMER_FUNDS_CLEARING` |
+| Vend confirmed | `CUSTOMER_FUNDS_CLEARING` | `PROVIDER_PAYABLE` (+ `PLATFORM_FEE_REVENUE` if fee > 0) |
+| Definitive vend-failure refund | `CUSTOMER_FUNDS_CLEARING` | `PARTNER_FLOAT` |
+
+- **Top-up** is two-person even in sandbox: an operator proposes against a bank `receipt_ref` (unique, idempotent); a *different* operator approves. Same person cannot approve. Ledger reference is `partner-float-topup:` + hex(sha256(receipt)[:16]).
+- **`FundingSource=PARTNER_FLOAT`**. Payment is `CONFIRMED` inside the purchase `InTx` (no PSP). Refunds branch like POT: reverse to `PARTNER_FLOAT`, never call Paystack. Invariants 1–12: debit float only after the quote is accepted; vend only after that commit; timeout is UNKNOWN (no refund); refund only after a definitive vend failure.
+- **Daily cap** is UTC day on `partner_usage.value_minor`, incremented at float debit (not reduced on refund — failed-vend loops cannot evade the cap). Cap `0` means unlimited.
+- **Synthetic user** `partner:{uuid}` owns the quote/transaction `customer_id` FK. Isolation is `partner_id` + that user. `partner_ref` is unique per partner.
+- **Token** is returned only on this authenticated channel, and only to keys with `purchases:create` (POST response) or `purchases:read` (GET). Never in logs or outbox. Remote delivery keeps ACCEPTED ≠ CONFIRMED.
 
 ## PR #24 review fixes (2026-11-27)
 

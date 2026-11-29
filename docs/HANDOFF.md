@@ -1,13 +1,13 @@
 # Handoff
 
 > Read this first (`CLAUDE.md`). Then check it against `git log` and open PRs — it can go stale.
-> **Last updated:** 2026-11-27. North star locked: no-keypad + auto-recharge, **no backing out**. Operating pack: `docs/LAUNCH.md`, `RUNBOOK.md`, `LEGAL.md`, `OUTREACH.md`, `BUDGET.md`. Review fixes from PRs #5–#23 landed here; P1 certify harness is in code, providers **not certified** (no sandbox keys).
+> **Last updated:** 2026-11-23 (B4). North star locked: no-keypad + auto-recharge, **no backing out**. Operating pack: `docs/LAUNCH.md`, `RUNBOOK.md`, `LEGAL.md`, `OUTREACH.md`, `BUDGET.md`. **Merged to `main`:** M1–M11, security engine, P0–P4, B0 (PR #26), B1 (PR #27), B2 (PR #28), B3 (PR #29 @ `ecb675d`). B4 partner identity/access is **this PR**. Providers **not certified** (no sandbox keys). Remaining plan: `docs/prompts/MASTER_PROMPT_BATCHES.md` (B5→B9).
 
 ## 0. Start here
 
 1. Read **Invariants** (§4) before touching orchestrator, store, or providers.
 2. Branch: `arena/7cc28241-meterly`. **Do not switch branches.**
-3. Work left is **not** “build the purchase engine”. M1–M11, web, restyle, Auto-renew coming-soon, and the customer security engine are in code. Left is **hosting, live sandboxes, real AMI/HES partner docs, legal flags**.
+3. Work left is **not** “build the purchase engine”. M1–M11, web, restyle, Auto-renew coming-soon, the customer security engine, P0–P4, B0–B3 are **merged**. Engineering left is **B4+** (this PR: partner identity/access) then partner purchases plus **hosting, live sandboxes, real AMI/HES partner docs, legal flags**.
 4. Product truth: credit lands **on the meter**. `ACCEPTED ≠ CONFIRMED`. Keypad meters get STS fallback. **Do not invent AMI/HES APIs.**
 5. Do not commit secrets.
 
@@ -16,14 +16,18 @@
 | # | What | Who | Status |
 |---|---|---|---|
 | 1 | Land security engine | Eng | **Done** — [PR #22](https://github.com/Teamthy/Meterly/pull/22) merged |
-| 2 | Render API + apply migrations `0018`–`0021` | Human | Blocked on dashboard paste (`docs/DEPLOY.md`) |
+| 2 | Render API + apply migrations `0018`–`0028` | Human | Blocked on dashboard paste (`docs/DEPLOY.md`). Hosted `0022`–`0028` **unapplied**. |
 | 3 | Vercel `METERLY_API_ORIGIN` = Render URL | Human | After 2 |
 | 4 | Live sandbox keys (Paystack, VTpass, …) then `go run ./cmd/certify` | Human | Harness ready; **not certified** |
 | 5 | Partner HES / DisCo / MAP agreements + **their API docs** | Founder | `docs/OUTREACH.md` — IE Energy Lagos **and** Ikeja Electric |
 | 6 | Legal sign-off before prod flags | Legal | `docs/LEGAL.md` — NDPA / NCC / CBN / NERC / LASERC |
 | 7 | First 200 + 2am runbook | Founder | `docs/LAUNCH.md` + `docs/RUNBOOK.md`. No kill date. |
-| 8 | P3 risk engine + chargebacks | Eng | **In code** on this branch (migration `0023`, unapplied hosted) |
-| 9 | P4 pilot ops (allow-list, float cover, alerts, restore, rekey) | Eng | **In code** on this branch (migration `0024`, unapplied hosted) |
+| 8 | P3 risk engine + chargebacks | Eng | **Merged** — [PR #24](https://github.com/Teamthy/Meterly/pull/24) via [PR #25](https://github.com/Teamthy/Meterly/pull/25). Migration `0023` **unapplied hosted**. |
+| 9 | P4 pilot ops (allow-list, float cover, alerts, restore, rekey) | Eng | **Merged** — same PRs. Migration `0024` **unapplied hosted**. Dress rehearsal blocked on hosting. |
+| 10 | B1 NDPA (data map, consent, retention) | Eng | **Merged** — [PR #27](https://github.com/Teamthy/Meterly/pull/27). `0025_privacy.sql` **unapplied hosted**. Legal sign-off on periods **pending**. |
+| 11 | B2 NDPA data export | Eng | **Merged** — [PR #28](https://github.com/Teamthy/Meterly/pull/28). `0026_data_export.sql` **unapplied hosted**. |
+| 12 | B3 NDPA account erasure | Eng | **Merged** — [PR #29](https://github.com/Teamthy/Meterly/pull/29). `0027_account_erasure.sql` **unapplied hosted**. |
+| 13 | B4 partner identity/access | Eng | **This PR** — partners, `mtr_test_`/`mtr_live_` keys, admin + `GET /v1/partner/me`. `0028_partners.sql` **unapplied hosted**. |
 
 ---
 
@@ -50,11 +54,16 @@ OPay airtime works because every phone has a **network account** the telco can c
 | Security engine | ✅ `main` (PR #22) | `internal/security`, `/security` |
 | VTpass / Paystack adapters | ✅ code, **not certified** (no keys) | `internal/providers/*`, `internal/certify` |
 | Households, token send, support E2E, Power Desk, USSD, pots | ✅ code, flags mostly off outside dev | feature flags §7 |
-| P2 daily settlement recon | ✅ code (PR #24) | `internal/reconcile`, `0022` **unapplied hosted** |
-| P3 risk engine + chargebacks | ✅ code | `internal/risk`, `internal/disputes`, `0023` **unapplied hosted** |
-| Hosted API (Render) + migrations `0018`–`0023` | ⏳ | `docs/DEPLOY.md` |
+| P2 daily settlement recon | ✅ `main` (PR #24/#25) | `internal/reconcile`, `0022` **unapplied hosted** |
+| P3 risk engine + chargebacks | ✅ `main` (PR #24/#25) | `internal/risk`, `internal/disputes`, `0023` **unapplied hosted** |
+| P4 pilot ops | ✅ `main` (PR #24/#25) | `PILOT_MODE`, alerts, `cmd/integrity`, `cmd/rekey`; `0024` **unapplied hosted** |
+| Hosted API (Render) + migrations `0018`–`0028` | ⏳ | `docs/DEPLOY.md` |
+| B1 NDPA part 1 (data map, consent, retention) | ✅ `main` (PR #27) | `docs/PRIVACY_ENGINEERING.md`, `0025` **unapplied hosted** |
+| B2 NDPA part 2 (data export) | ✅ `main` (PR #28) | `POST /v1/me/data-export`, `0026` **unapplied hosted** |
+| B3 NDPA part 3 (account erasure) | ✅ `main` (PR #29) | `POST /v1/me/delete-account`, `0027` **unapplied hosted** |
+| B4 partner identity/access | ⏳ this PR | `mtr_test_`/`mtr_live_` keys, `0028_partners.sql` **unapplied hosted** |
 
-**Git:** `origin/main` @ `9cac48b` (merge #23) is merged into this branch. Review-fix content from `b573cff` is `b6c4f7d` here. PR #24. CI `test` went red at `cfeaca2` because `IssueQuote` re-verifies the meter: `TestObservabilityMetricsAndOTLPTracing` (Postgres-only) still expected `validate_meter` count 1. That assertion is now 2. P1 is **not live-certified**.
+**Git:** `origin/main` @ `ecb675d` (merge [PR #29](https://github.com/Teamthy/Meterly/pull/29) B3). P0–P4, B0–B3 are **merged**. P1 is **not live-certified**. This PR is B4. Next after merge: B5 (partner float/purchases). Do not mix B5 into this PR.
 
 **Live web:** `https://meterly-iota.vercel.app` (rebuilds from `main`).
 
@@ -75,7 +84,7 @@ internal/store          InTx unit of work (memstore / pgstore)
 internal/providers      payment, vending, remote-credit — kept separate
 internal/httpapi        /v1 + admin + public pay/pots + /v1/security
 web/                    Next.js 15 (root directory on Vercel)
-migrations/             0001 … 0023_risk.sql
+migrations/             0001 … 0027_account_erasure.sql (this PR `0028_partners.sql`; B5 must not reuse 0028)
 ```
 
 Purchase: quote → `CreateTransaction` (one commit) → PSP verify **server-side** → vend (`request_id` stored at **claim**) → deliver → refund only on definitive vend failure.
@@ -150,7 +159,10 @@ VTpass: amount is **naira**; `000` is not success; `request_id` first 12 chars =
 | `FEATURE_POWER_DESK` | false | legal |
 | `FEATURE_USSD` / `FEATURE_WHATSAPP` | false | NCC / Meta WABA |
 | `FEATURE_HOUSEHOLDS` / `FEATURE_SUPPORT` / `FEATURE_PAY_FOR_ME` | on in dev | |
+| `FEATURE_ACCOUNT_ERASURE` | on in dev | 7-day cooling-off; Paystack revoke TODO |
+| `FEATURE_PARTNER_API` | on in dev | B4 identity/keys; purchases are B5 |
 | `FEATURE_RISK_ENGINE` | on in dev + staging | DENY/REVIEW; disputes always ingest |
+| `PILOT_MODE` | false | env, not FEATURE_*; empty allow-list means nothing is purchasable when true |
 | `FEATURE_OWNERSHIP_NAME_MATCH` | false | self-service ownership by display-name match is spoofable; operators attest via `/v1/admin/meters/{id}/ownership` |
 
 ---
@@ -173,7 +185,7 @@ VTpass: amount is **naira**; `000` is not success; `request_id` first 12 chars =
   - Paystack references must be `[A-Za-z0-9-.=]` (`paystacktest` enforces it);
   - ownership name match is off outside dev.
 
-- Migrations are **immutable** once applied. Add `0024_*.sql`, never edit applied files. Hosted `0022`/`0023` are still unapplied; do not run them from this sandbox.
+- Migrations are **immutable** once applied. Add `0029_*.sql` after this PR, never edit applied files. Hosted `0022`–`0028` are still unapplied; do not run them from this sandbox.
 - Supabase **session** pooler **:5432**, not transaction 6543. Project `wiqfbscyppgsolvmereh` (eu-west-1). Do not migrate `okatwpkovcmipjdnqkys`.
 - Hosted migrations **0018 identity, 0019 readings, 0020 catalog, 0021 security** are still unapplied until Render `/migrate` runs.
 - `AUTH_MODE=dev` only in `MODE=dev`. Passkey sessions are `mls_…`.
@@ -185,11 +197,25 @@ VTpass: amount is **naira**; `000` is not success; `request_id` first 12 chars =
 
 ## 9. What's left
 
-**Unblocked after hosting/keys:** Render + Vercel origin; live Paystack/VTpass/AT/Resend/WhatsApp/OIDC sandbox runs; `REDIS_URL` if >1 API replica.
+**Engineering batches** (`docs/prompts/MASTER_PROMPT_BATCHES.md`): B0 merged (PR #26) → B1 merged (PR #27) → B2 merged (PR #28) → B3 merged (PR #29) → B4 partner identity (this PR, `0028_partners`) → B5–B7 partner purchases/webhooks/portal → B8 hardening → B9 founder go-live. Do not mix batches in one PR.
+
+**Unblocked after hosting/keys:** Render + Vercel origin; live Paystack/VTpass/AT/Resend/WhatsApp/OIDC sandbox runs; `REDIS_URL` if >1 API replica; P4 dress rehearsal (canary, restore-drill, forced alerts).
 
 **Blocked on documents / partners:** HES translator; undocumented DisCos; native apps.
 
 **Not engineering:** commercial agreements; real-meter AMI before marketing “no tokens”; legal flags; IdP choice; USSD shortcode; Meta templates.
+
+### Founder decisions (pending — do not assume)
+
+| Decision | Needed for | Default until decided |
+|---|---|---|
+| **Settlement fee, VTpass commission, VAT on the convenience fee** (ledger treatment) | P2 / B5 | Documented default table in `docs/DECISIONS.md` “Chart of accounts (P2)”. **Founder/finance must confirm against the live merchant contract.** `VENDOR_COMMISSION_INCOME` is unused until a rate is set. Engine never invents a split. |
+| Retention periods (financial, operational) | B1, B3 | **Pending legal.** Engineering defaults in `docs/PRIVACY_ENGINEERING.md` / `RETENTION_*` env: 7 years financial (ANONYMISE, not deleted in B1), 7 days OTP/challenges, 90 days sessions after expiry, 30 days completed idempotency keys, 90 days risk observations, 2 years closed support threads, 365 days notification HMACs. |
+| Partner funding model; is holding float allowed | B5 | prefunded, `FEATURE_PARTNER_API` off |
+| Partner onboarding / KYB | B4 | operator-created partners only |
+| Sandbox keys, IdP, hosting go-live | B9 | providers “not certified”; staging not live |
+| Pilot scope (DisCo, estate, households, caps) | B9 | empty `PILOT_MODE` allow-list; nothing purchasable |
+| HES partner + API docs | B10 | `REMOTE_PROVIDER=none`; keep STS |
 
 ---
 
@@ -199,7 +225,7 @@ VTpass: amount is **naira**; `000` is not success; `request_id` first 12 chars =
 2. [ ] https://render.com/deploy?repo=https://github.com/Teamthy/Meterly
 3. [ ] `DATABASE_URL` = Supabase session pooler `:5432`, `sslmode=require`.
 4. [ ] `TOKEN_ENC_KEY` + `METER_HMAC_KEY` (64 hex each, not in git).
-5. [ ] Confirm migrate applied **through 0021**.
+5. [ ] Confirm migrate applied **through 0026** (`0018`–`0021` still unapplied on hosted; `0022`–`0026` also unapplied).
 6. [ ] `GET /healthz` and `/readyz`.
 7. [ ] Vercel `METERLY_API_ORIGIN=https://<render-host>` and redeploy.
 8. [ ] Later: `MODE=staging`, `PAYMENT_PROVIDER=paystack`, `VENDING_PROVIDER=vtpass`, `REMOTE_PROVIDER=none`.
@@ -285,8 +311,18 @@ UI: **More → Security** (`/security`).
 
 ## 14. Session log (newest first)
 
-- **2026-11-29: reviewer and partner pack.** `docs/partner-pack/` (README + 01 overview, 02 one-pager, 03 integration spec, 04 pilot proposal, 05 questionnaire, 06 outreach playbook, 07 reviewer cover note). Docs only; no code changed. The spec mirrors `internal/providers/heshttp/heshttp.go` (checked by reading it; if the contract changes, update the spec in the same PR). Unverified: all market, fee and competitor statements are the founder's planning estimates or assumptions and are labelled so; named companies are starting points to verify. The partner-facing simulator and conformance script that the spec promises are **planned, not built** (next engineering task, before B1). Placeholders `[FOUNDER NAME]` etc. must be filled before sending.
-- **2026-11-27: batch plan written.** `docs/prompts/MASTER_PROMPT_BATCHES.md` splits the remaining work into B0–B10 (hygiene, NDPA in three parts, partner platform in three parts, developer portal, hardening, founder-gated go-live, post-pilot). Docs only; no code changed, nothing to verify. PR #24 and #25 are merged to `main`; the "on this branch" wording in section 0 is stale and is B0's first task.
+- **2026-11-29: reviewer and partner pack.** `docs/partner-pack/` (README + 01 overview, 02 one-pager, 03 integration spec, 04 pilot proposal, 05 questionnaire, 06 outreach playbook, 07 reviewer cover note). Docs only; no code changed. The spec mirrors `internal/providers/heshttp/heshttp.go` (checked by reading it; if the contract changes, update the spec in the same PR). Unverified: all market, fee and competitor statements are the founder's planning estimates or assumptions and are labelled so; named companies are starting points to verify. The partner-facing simulator and conformance script that the spec promises are **planned, not built** (next engineering task; B1–B5 are already on main). Placeholders `[FOUNDER NAME]` etc. must be filled before sending.
+
+- **2026-11-23: B4 partner platform part 1 (identity/access).** Migration `0028_partners.sql` (`partners`, `partner_api_keys` hash+prefix only, `partner_usage`). Keys `mtr_test_`/`mtr_live_` (32 random bytes, shown once, HMAC-SHA256, constant-time). `Authorization: Bearer mtr_…` is a partner principal (never a DevAuth subject). Admin (operator, step-up, reason): create, two-person production activation, issue/rotate/revoke, suspend, usage. `GET /v1/partner/me` is scoped and per-partner rate-limited. `FEATURE_PARTNER_API` off outside dev. Daily value cap is a field only (B5 enforces). No purchases. Verified: `gofmt`, `go vet`, `go test -race ./...` (memory; PostgreSQL skipped here without `DATABASE_URL`). Unverified: CI with `DATABASE_URL`. Blocked: hosted migrate `0018`–`0028`; Paystack revoke docs. Next: B5 after this PR merges.
+
+- **2026-11-23: B3 NDPA part 3 (account erasure).** `POST /v1/me/delete-account` (step-up) starts a 7-day cooling-off; `POST /v1/me/delete-account/cancel`; `GET /v1/me` shows pending state. Worker `account-erasure` is resumable: anonymise financial FKs onto tombstone user `…e5ed`, delete identity/memberships/support/cards/exports. Blocks: open dispute, MANUAL_REVIEW/RECONCILIATION_PENDING txn, pot with funds, unpaid obligation. Shared meters keep Disco name/address while another grant is active; Pay-for-Me guest payer ciphertext is kept. Paystack authorization revoke is TODO (no docs). Migration `0027_account_erasure.sql`; B4 partners moves to `0028`. Verified: `gofmt`, `go vet`, `go test -race ./...` (memory; PostgreSQL skipped here). Unverified: CI with `DATABASE_URL`. Blocked: hosted migrate; Paystack revoke docs. Next: B4 partners (do not start until this PR merges). Hosted `0022`–`0027` unapplied.
+
+- **2026-11-27: B2 NDPA part 2 (data export).** `POST /v1/me/data-export` (step-up, rate-limited, audited, one job per user per UTC day). Worker `data-export` builds an encrypted JSON archive: profile + decrypted email/phone, masked meters, token-free receipts, consents, prefs, own households (no other members), own payment requests without guest payers, own support threads (AGENT/SYSTEM decrypted; HUMAN E2E not held on the server), security events. Download is single-use, 24h TTL, ciphertext cleared after use/expiry. Isolation test (two users, shared household, pay-for-me payer). Migration `0026_data_export.sql`. Postgres isolation needs `transaction_payers.status_code_ciphertext` (NOT NULL) plus `to_char(day,'YYYY-MM-DD')` on scan. Verified: `gofmt`, `go vet`, `go test -race ./...` (memory; PostgreSQL skipped here). Unverified: CI with `DATABASE_URL` after the payer/scan fix. Blocked: hosted migrate. Next: B3 erasure (do not start until this PR merges). Hosted `0022`–`0026` unapplied.
+
+- **2026-11-27: B1 NDPA part 1.** Data map `docs/PRIVACY_ENGINEERING.md` + `internal/privacy` registry (test fails if a new `email`/`phone`/`name`/`address`/`ip`/`msisdn` column lands without an entry). Retention job `privacy.Run` on the worker (`retention` loop): batched DELETE of expired OTPs, challenges, sessions, completed idempotency keys, risk observations, closed support threads; HMAC redaction on old notification deliveries; financial tables ANONYMISE no-op until B3; legal holds skip the user; dry-run; second run is a no-op; audit + `retention_runs` counts only. Consent ledger: `GET /v1/me/consents`, `POST /v1/me/consents/withdraw` (turns off transactional prefs and writes `opt_outs` so the next send is blocked). Migration `0025_privacy.sql`. Verified: `gofmt`, `go vet`, `go test -race ./...` (memory; PostgreSQL skipped here). Unverified: CI with `DATABASE_URL`. Blocked: legal sign-off on periods; hosted migrate. Next: B2 export (do not start until this PR merges). Hosted `0022`–`0025` unapplied.
+
+- **2026-11-27: B0 repo hygiene.** `main` is `1208ca6` (PR #25 landed PR #24). Rewrote HANDOFF rows 8–9 and git/state as **merged**; kept hosted `0022`–`0024` unapplied. Added `TestEmbeddedMigrationsIncludeP2P4` (FS order, no PG) and `TestP2P4MigrationChain` (smoke-query every 0022–0024 table/account). OpenAPI/mux now lists P2–P4 admin routes explicitly. Recorded settlement fee/commission as a pending founder/finance decision. Plan file: `docs/prompts/MASTER_PROMPT_BATCHES.md`. Verified: `gofmt -l .` empty, `go vet ./...`, `go test -race ./...` (memory; PostgreSQL skipped, no `DATABASE_URL`). Unverified: CI with `DATABASE_URL` (the chain smoke needs PG). Blocked: hosted migrate, sandbox keys. Next: B1 NDPA (do not start until this PR merges).
+
 - **2026-11-27: review of PR #24 (P0–P4) and merge.**
   - PR #24's CI was red: the pilot tests used a non-UUID operator ID.
   - Review found:

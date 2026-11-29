@@ -27,10 +27,12 @@ import (
 	"github.com/teamthy/meterly/internal/money"
 	"github.com/teamthy/meterly/internal/notificationintents"
 	"github.com/teamthy/meterly/internal/notifications"
+	"github.com/teamthy/meterly/internal/partners"
 	"github.com/teamthy/meterly/internal/payrequests"
 	"github.com/teamthy/meterly/internal/pilot"
 	"github.com/teamthy/meterly/internal/pots"
 	"github.com/teamthy/meterly/internal/powerdesk"
+	"github.com/teamthy/meterly/internal/privacy"
 	"github.com/teamthy/meterly/internal/reconcile"
 	"github.com/teamthy/meterly/internal/risk"
 	"github.com/teamthy/meterly/internal/security"
@@ -106,6 +108,8 @@ type Repos interface {
 	Risk() risk.Repo
 	Disputes() disputes.Repo
 	Pilot() pilot.Repo
+	Privacy() privacy.Repo
+	Partners() partners.Repo
 }
 
 // MeterReadingRepo stores observed remote kWh samples used to compute
@@ -162,6 +166,7 @@ const (
 	UserActive    = "ACTIVE"
 	UserSuspended = "SUSPENDED"
 	UserClosed    = "CLOSED"
+	UserErased    = "ERASED"
 )
 
 type UserRepo interface {
@@ -171,9 +176,9 @@ type UserRepo interface {
 	// LockForUpdate acquires a transaction-scoped row lock on the user so
 	// per-user spend caps serialize across concurrent AutoPower rules.
 	LockForUpdate(ctx context.Context, userID string) error
-	// Status is ACTIVE, SUSPENDED or CLOSED. Missing row is ErrNotFound.
+	// Status is ACTIVE, SUSPENDED, CLOSED or ERASED. Missing row is ErrNotFound.
 	Status(ctx context.Context, userID string) (string, error)
-	// SetStatus updates ACTIVE/SUSPENDED/CLOSED. Chargebacks suspend.
+	// SetStatus updates ACTIVE/SUSPENDED/CLOSED/ERASED. Chargebacks suspend.
 	SetStatus(ctx context.Context, userID, status string) error
 	// UpsertContacts updates encrypted verified contact fields on an existing
 	// user. Non-empty fields replace existing values; empty fields leave the
@@ -245,6 +250,7 @@ type TransactionRepo interface {
 	// GetForUpdate locks the row until the surrounding transaction ends.
 	GetForUpdate(ctx context.Context, id uuid.UUID) (*tx.Transaction, error)
 	ByPaymentRef(ctx context.Context, ref string) (*tx.Transaction, error)
+	GetByPartnerRef(ctx context.Context, partnerID uuid.UUID, partnerRef string) (*tx.Transaction, error)
 	// Save persists t if nobody saved since it was loaded (optimistic
 	// concurrency), appends new history, and increments t.Version.
 	Save(ctx context.Context, t *tx.Transaction) error

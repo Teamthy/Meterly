@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/teamthy/meterly/internal/auth"
 	"github.com/teamthy/meterly/internal/channels/ussd"
+	"github.com/teamthy/meterly/internal/dataexport"
+	"github.com/teamthy/meterly/internal/erasure"
 	"github.com/teamthy/meterly/internal/httpapi"
 	"github.com/teamthy/meterly/internal/identity"
 	"github.com/teamthy/meterly/internal/notificationconsumer"
@@ -29,8 +31,10 @@ import (
 	"github.com/teamthy/meterly/internal/offline"
 	"github.com/teamthy/meterly/internal/orchestrator"
 	"github.com/teamthy/meterly/internal/outbox"
+	"github.com/teamthy/meterly/internal/partners"
 	"github.com/teamthy/meterly/internal/platform/config"
 	"github.com/teamthy/meterly/internal/platform/migrate"
+	"github.com/teamthy/meterly/internal/privacy"
 	"github.com/teamthy/meterly/internal/providers"
 	"github.com/teamthy/meterly/internal/providers/heshttp"
 	"github.com/teamthy/meterly/internal/providers/mock"
@@ -482,19 +486,31 @@ func (a *App) Handler() http.Handler {
 		Limits: httpapi.Limits{
 			WritesPerMinute: a.Cfg.RateWritesPerMin, AuthFailuresPerMinute: a.Cfg.RateAuthFailuresPerMin,
 			WebhooksPerMinute: a.Cfg.RateWebhooksPerMin, PublicPayPerMinute: a.Cfg.RatePublicPayPerMin,
-			PublicLinkPerMinute: a.Cfg.RatePublicLinkPerMin, ClientIPHeader: a.Cfg.ClientIPHeader,
+			PublicLinkPerMinute: a.Cfg.RatePublicLinkPerMin, PartnerPerMinute: a.Cfg.RatePartnerPerMin,
+			ClientIPHeader: a.Cfg.ClientIPHeader,
 		},
-		PayForMeDisabled:   !a.Cfg.FeaturePayForMe,
-		SplitMeterDisabled: !a.Cfg.FeatureSplitMeter,
-		AutoPowerDisabled:  !a.Cfg.FeatureAutoPower,
-		PowerDeskDisabled:  !a.Cfg.FeaturePowerDesk,
-		USSDDisabled:       !a.Cfg.FeatureUSSD,
-		WhatsAppDisabled:   !a.Cfg.FeatureWhatsApp,
-		SupportDisabled:    !a.Cfg.FeatureSupport,
-		HouseholdsDisabled: !a.Cfg.FeatureHouseholds,
-		PublicBaseURL:      a.Cfg.PublicBaseURL,
-		Remote:             a.remoteRaw,
-		Dev:                a.Cfg.Mode == config.Dev, DevPay: a.mockPay, DevRemote: a.mockRemote, DevReadings: a.MockReadings,
+		PayForMeDisabled:     !a.Cfg.FeaturePayForMe,
+		SplitMeterDisabled:   !a.Cfg.FeatureSplitMeter,
+		AutoPowerDisabled:    !a.Cfg.FeatureAutoPower,
+		PowerDeskDisabled:    !a.Cfg.FeaturePowerDesk,
+		USSDDisabled:         !a.Cfg.FeatureUSSD,
+		WhatsAppDisabled:     !a.Cfg.FeatureWhatsApp,
+		SupportDisabled:      !a.Cfg.FeatureSupport,
+		HouseholdsDisabled:   !a.Cfg.FeatureHouseholds,
+		PublicBaseURL:        a.Cfg.PublicBaseURL,
+		ExportTTL:            a.Cfg.DataExportTTL,
+		ErasureDisabled:      !a.Cfg.FeatureAccountErasure,
+		ErasureCooling:       a.Cfg.AccountErasureCooling,
+		PartnerDisabled:      !a.Cfg.FeaturePartnerAPI,
+		PartnerFloatDisabled: !a.Cfg.FeaturePartnerFloat,
+		PartnerEnvironment:   a.Cfg.ProviderEnvironment,
+		Partners: &partners.Engine{
+			Repo:        a.Store.Repos().Partners(),
+			Box:         a.Orch.Box(),
+			Environment: a.Cfg.ProviderEnvironment,
+		},
+		Remote: a.remoteRaw,
+		Dev:    a.Cfg.Mode == config.Dev, DevPay: a.mockPay, DevRemote: a.mockRemote, DevReadings: a.MockReadings,
 	}
 	if a.redis != nil {
 		s.NewLimiter = a.redis.Limiter
@@ -743,17 +759,68 @@ func (a *App) RunWorkerWithDrain(stopCtx, drainCtx context.Context) {
 			}
 		}
 	})
-	start("notification-retention", time.Hour, func(ctx context.Context) {
+	retEvery := a.Cfg.RetentionInterval
+	if retEvery <= 0 {
+		retEvery = time.Hour
+	}
+	start("retention", retEvery, func(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		purged, err := a.Notifications.PurgeExpiredHMACs(drainCtx)
+		settings := privacy.Settings{
+			OTP:              a.Cfg.RetentionOTP,
+			Challenge:        a.Cfg.RetentionChallenge,
+			Session:          a.Cfg.RetentionSession,
+			Idempotency:      a.Cfg.RetentionIdempotency,
+			RiskObservation:  a.Cfg.RetentionRiskObservation,
+			Support:          a.Cfg.RetentionSupport,
+			Financial:        a.Cfg.RetentionFinancial,
+			NotificationHMAC: a.Cfg.NotificationHMACRetention,
+			Export:           a.Cfg.DataExportTTL,
+			BatchSize:        a.Cfg.RetentionBatchSize,
+			DryRun:           a.Cfg.RetentionDryRun,
+		}
+		res, err := privacy.Run(drainCtx, a.Store.Repos().Privacy(), settings, a.Metrics, time.Now().UTC(), a.Log)
 		if err != nil {
-			a.Log.Warn("notification retention purge failed", "err", err)
+			a.Log.Warn("retention purge failed", "err", err)
 			return
 		}
-		if purged > 0 {
-			a.Log.Info("notification destination HMACs purged", "count", purged)
+		if len(res.Counts) > 0 {
+			a.Log.Info("retention purge", "dry_run", res.DryRun, "counts", res.Counts)
+		}
+	})
+	expEvery := a.Cfg.DataExportInterval
+	if expEvery <= 0 {
+		expEvery = 5 * time.Second
+	}
+	start("data-export", expEvery, func(ctx context.Context) {
+		if ctx.Err() != nil {
+			return
+		}
+		n, err := dataexport.Process(drainCtx, a.Store, a.Orch.Box(), time.Now().UTC(), a.Cfg.DataExportBatchSize, a.Log)
+		if err != nil {
+			a.Log.Warn("data export worker failed", "err", err)
+			return
+		}
+		if n > 0 {
+			a.Log.Info("data exports built", "count", n)
+		}
+	})
+	erEvery := a.Cfg.AccountErasureInterval
+	if erEvery <= 0 {
+		erEvery = 5 * time.Second
+	}
+	start("account-erasure", erEvery, func(ctx context.Context) {
+		if ctx.Err() != nil {
+			return
+		}
+		n, err := erasure.Process(drainCtx, a.Store, time.Now().UTC(), a.Cfg.AccountErasureBatchSize, a.Log)
+		if err != nil {
+			a.Log.Warn("account erasure worker failed", "err", err)
+			return
+		}
+		if n > 0 {
+			a.Log.Info("account erasures completed", "count", n)
 		}
 	})
 	if !a.Cfg.NotificationCandidatesSince.IsZero() {
