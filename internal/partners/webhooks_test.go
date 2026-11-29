@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/teamthy/meterly/internal/events"
+	"github.com/teamthy/meterly/internal/meters"
+	"github.com/teamthy/meterly/internal/money"
 	"github.com/teamthy/meterly/internal/partners"
 	"github.com/teamthy/meterly/internal/partnerwebhooks"
 	"github.com/teamthy/meterly/internal/secure"
@@ -32,6 +34,42 @@ func webhookEngine(t *testing.T, st store.Store, allowLoopback bool) *partners.E
 		Runner: partnerwebhooks.Runner(st),
 		Log:    nil,
 	}
+}
+
+// seedWebhookTxn stores a real transaction for uid. Deliveries reference
+// electricity_transactions(id); PostgreSQL enforces that, the memory store
+// does not, so tests must not enqueue for a made-up transaction ID.
+func seedWebhookTxn(t *testing.T, st store.Store, uid string) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	box, err := secure.NewBox(secure.RandomKey(32), secure.RandomKey(32), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, _ := box.Encrypt("45012345678")
+	meterID := uuid.New()
+	if err := st.Repos().Meters().Insert(ctx, &meters.Meter{
+		ID: meterID, NumberEncrypted: ct, KeyVersion: box.KeyVersion,
+		NumberHash: box.Hash("meter:IKEDC:" + uuid.NewString()), Masked: "*******5678",
+		DiscoCode: "IKEDC", MeterType: "PREPAID", ValidatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := &tx.Quote{
+		ID: uuid.New(), CustomerID: uid, MeterID: meterID,
+		Amount: money.New(500_000, money.NGN), Fee: money.New(10_000, money.NGN), Total: money.New(510_000, money.NGN),
+		DeliveryMethod: tx.MethodToken, DeliveryOptions: []tx.DeliveryMethod{tx.MethodToken},
+		ExpiresAt: now.Add(15 * time.Minute), CreatedAt: now, Used: true,
+	}
+	if err := st.Repos().Quotes().Create(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	txn := tx.New(uid, q, false, "", now)
+	if err := st.Repos().Transactions().Create(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+	return txn.ID
 }
 
 func TestWebhookRetryThenDeadLetter(t *testing.T) {
@@ -56,7 +94,7 @@ func TestWebhookRetryThenDeadLetter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ev := events.New("electricity.vending.completed", uuid.New(), nil)
+		ev := events.New("electricity.vending.completed", seedWebhookTxn(t, st, uid), nil)
 		if err := eng.Enqueue(ctx, nil, ev, partners.PurchaseSnapshot{
 			ID: ev.AggregateID, PartnerID: p.ID, PartnerRef: "r1", Currency: "NGN",
 		}); err != nil {
@@ -105,7 +143,7 @@ func TestWebhookDuplicateEventIsSingleDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ev := events.New("payment.confirmed", uuid.New(), nil)
+		ev := events.New("payment.confirmed", seedWebhookTxn(t, st, uid), nil)
 		snap := partners.PurchaseSnapshot{ID: ev.AggregateID, PartnerID: p.ID, Currency: "NGN"}
 		if err := eng.Enqueue(ctx, nil, ev, snap); err != nil {
 			t.Fatal(err)
@@ -198,7 +236,7 @@ func TestWebhookTokenOnlyWhenEndpointAllows(t *testing.T) {
 		if _, _, err := eng.CreateWebhook(ctx, nil, p.ID, srv.URL+"/tok", "", []string{partners.EventVended}, true); err != nil {
 			t.Fatal(err)
 		}
-		ev := events.New("electricity.vending.completed", uuid.New(), nil)
+		ev := events.New("electricity.vending.completed", seedWebhookTxn(t, st, uid), nil)
 		if err := eng.Enqueue(ctx, nil, ev, partners.PurchaseSnapshot{ID: ev.AggregateID, PartnerID: p.ID, Currency: "NGN"}); err != nil {
 			t.Fatal(err)
 		}
