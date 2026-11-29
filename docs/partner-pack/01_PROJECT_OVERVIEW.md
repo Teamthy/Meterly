@@ -38,7 +38,7 @@ Two promises sit inside that idea:
 
 **The honest position today:**
 
-- The software for the core product is **BUILT** and well tested (about 540 automated tests that pass on two different data stores).
+- The software for the core product is **BUILT** and well tested (more than 540 automated tests that pass on two different data stores).
 - It has **never run against a real payment company, real vending company or a real meter.** Everything outside our own code is **SIMULATED**.
 - The **hosted service is not live**, and **no meter partner has signed**.
 - Remote credit works only for a partner's connected meters. For every other meter, Meterly sells a normal STS token and shows it to the user. We expect most early sales to be token sales, and the goal over time is for remote credit to become the majority.
@@ -126,11 +126,15 @@ All items below are **BUILT** unless marked. Most customer-facing extras are swi
 | **Pilot controls** | Allow-list of users, meters and DisCos; daily caps; emergency pause | BUILT |
 | **Web app** | Responsive Next.js app | BUILT; preview site only, API NOT LIVE |
 
-### 4.3 What is not built
+### 4.3 Also built since this document was first drafted (NOT LIVE)
+
+- **NDPA data rights:** a data map with retention rules and purge job, consent records, a data-export flow and account erasure with a cooling-off period.
+- **Partner API foundations:** partner accounts, hashed API keys with scopes, a prefunded partner float and a purchase API. Switched off by a feature flag.
+
+### 4.4 What is not built
 
 - Native iOS and Android apps.
-- Data-subject rights tooling (export and erasure) for NDPA 2023. Planned next.
-- A partner API so that fintechs and estates can integrate Meterly. Planned.
+- Partner API extras: outbound partner webhooks, a partner sandbox and demo script, and a developer portal. Planned.
 - A translator for any specific meter operator's system. **PARTNER-GATED.**
 
 ---
@@ -189,6 +193,8 @@ Some meter networks can only push credit when the meter has mains supply. We nev
 | Sign-in (OIDC, passkeys, step-up) | **BUILT**; real identity provider **NOT LIVE** |
 | Remote-credit gateway contract | **BUILT** (our own contract); **no partner** |
 | Settlement reconciliation, risk, chargebacks, pilot controls | **BUILT, SIMULATED** |
+| NDPA data rights (export, erasure, retention, consent) | **BUILT**; hosted migrations **NOT LIVE**; legal sign-off on retention periods pending |
+| Partner API: accounts, keys, float, purchases | **BUILT**; off by feature flag; outbound webhooks, sandbox and portal **NOT BUILT** |
 | Hosted API and database | **NOT LIVE** (needs deployment) |
 | Live sandbox certification | **NOT DONE** (needs partner sandbox keys). A certification tool exists and is ready. |
 | Real-meter test | **NOT DONE** (**PARTNER-GATED**) |
@@ -442,8 +448,8 @@ The founder answers support until about 10,000 paying users, using the admin too
 
 | Horizon | What |
 |---|---|
-| **Now to 2 months** | Repo hygiene; data-protection tooling (NDPA); partner integration kit; partner outreach; hosted staging; certification against live sandboxes; lawyer review |
-| **2 to 5 months** | Partner API platform; developer portal; hardening and load tests; controlled pilot (50 to 100 households, one area) |
+| **Now to 2 months** | Partner webhooks and sandbox; partner integration kit (simulator and conformance tests); partner outreach; hosted staging; certification against live sandboxes; lawyer review |
+| **2 to 5 months** | Developer portal; hardening and load tests; controlled pilot (50 to 100 households, one area) |
 | **After the pilot** | Translator for the first partner's meter system; second partner; wider launch; native apps; improved auto-recharge |
 
 Exact engineering batches are in `docs/prompts/MASTER_PROMPT_BATCHES.md`.
