@@ -24,7 +24,16 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - name: unit + PostgreSQL integration tests
-        run: go test -race -count=1 ./...
+        run: |
+          set -o pipefail
+          go test -race -count=1 ./... 2>&1 | tee /tmp/go-test.out
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '^--- FAIL:|^FAIL[[:space:]]|panic:' /tmp/go-test.out | head -120 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$status"
       - name: integration tests actually ran (not skipped)
         run: |
           n=$(go test -count=1 -v ./internal/orchestrator ./internal/httpapi | grep -c -- '--- PASS: .*/postgres' || true)
