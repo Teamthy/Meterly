@@ -1,5 +1,7 @@
 # Master prompt: building to Requirements v0.1, in batches (R1 → R7)
 
+> **SUPERSEDED** by `docs/prompts/MASTER_PROMPT_V1_COMPLETE.md` (2 Dec 2026), which is the complete, self-contained version. Kept for history.
+
 > **Who this is for:** an engineer (human or AI agent) continuing Meterly. Read `CLAUDE.md`, `docs/HANDOFF.md` (Invariants), then `docs/REQUIREMENTS_V0_1_GAP.md`. The gap analysis says which of the 74 requirements are built, partly built, need a change, or are new. **This prompt builds only the C (change) and N (new) ones**, plus verification of the rest.
 >
 > The source document is "Meterly V1 Requirements v0.1" (2 Dec 2026). Where it conflicts with an invariant or with the open questions below, **stop and ask**; do not guess.
