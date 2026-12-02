@@ -74,9 +74,9 @@ type Config struct {
 	WhatsAppVerifyToken         string
 	WhatsAppAPIVersion          string
 	WhatsAppBaseURL             string
-	FeatureGiftSMS            bool
-	FeatureFirstPurchaseOffer bool
-	NotificationInterval      time.Duration
+	FeatureGiftSMS              bool
+	FeatureFirstPurchaseOffer   bool
+	NotificationInterval        time.Duration
 	NotificationHMACRetention   time.Duration
 	RetentionOTP                time.Duration
 	RetentionChallenge          time.Duration

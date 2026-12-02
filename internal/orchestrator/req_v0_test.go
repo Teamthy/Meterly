@@ -11,8 +11,8 @@ import (
 	"github.com/teamthy/meterly/internal/orchestrator"
 	"github.com/teamthy/meterly/internal/pilot"
 	"github.com/teamthy/meterly/internal/providers"
-	"github.com/teamthy/meterly/internal/uxcopy"
 	tx "github.com/teamthy/meterly/internal/transactions"
+	"github.com/teamthy/meterly/internal/uxcopy"
 )
 
 func TestREQ005_WalletAlertWithinFiveMinutes(t *testing.T) {
