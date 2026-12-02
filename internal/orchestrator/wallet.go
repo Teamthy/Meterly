@@ -97,8 +97,15 @@ func (o *Orchestrator) cachedWallet(ctx context.Context) (int64, bool) {
 	o.walletBal = got.Minor
 	o.walletAt = now
 	o.walletOK = true
-	if walletShouldPause(got.Minor, o.walletMin, o.spendAvg) {
+	paused := walletShouldPause(got.Minor, o.walletMin, o.spendAvg)
+	if paused {
 		o.log.Warn("vending wallet below floor")
+		if !o.walletAlertSent {
+			o.walletAlertSent = true
+			o.alert(OperatorAlert{Code: AlertVendingWalletLow, Detail: "vending wallet below configured floor"})
+		}
+	} else {
+		o.walletAlertSent = false
 	}
 	return got.Minor, true
 }

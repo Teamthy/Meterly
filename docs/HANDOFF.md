@@ -1,13 +1,13 @@
 # Handoff
 
 > Read this first (`CLAUDE.md`). Then check it against `git log` and open PRs — it can go stale.
-> **Last updated:** 2026-11-23 (B6). North star locked: no-keypad + auto-recharge, **no backing out**. Operating pack: `docs/LAUNCH.md`, `RUNBOOK.md`, `LEGAL.md`, `OUTREACH.md`, `BUDGET.md`. **Merged to `main`:** M1–M11, security engine, P0–P4, B0–B5 (PR #31 @ `a370a4d`). **This PR is B6** (partner webhooks, SSRF, sandbox demo). Providers **not certified** (no sandbox keys). Remaining plan: `docs/prompts/MASTER_PROMPT_BATCHES.md` (B7→B9).
+> **Last updated:** 2026-11-23 (V0 requirements trace). North star locked: no-keypad + auto-recharge, **no backing out**. Operating pack: `docs/LAUNCH.md`, `RUNBOOK.md`, `LEGAL.md`, `OUTREACH.md`, `BUDGET.md`. **Merged to `main`:** M1–M11, security engine, P0–P4, B0–B6. **This PR is V0** (requirements trace + named B tests + V0-allowed copy/threshold fixes). Next: R1 gateway contract v1.1 (`docs/prompts/MASTER_PROMPT_V1_COMPLETE.md`). Providers **not certified** (no sandbox keys).
 
 ## 0. Start here
 
 1. Read **Invariants** (§4) before touching orchestrator, store, or providers.
 2. Branch: `arena/7cc28241-meterly`. **Do not switch branches.**
-3. Work left is **not** “build the purchase engine”. M1–M11, web, restyle, Auto-renew coming-soon, the customer security engine, P0–P4, B0–B5 are **merged**. This PR is **B6** (partner webhooks). Next is B7 (developer portal). Do not mix B7 into this PR. Hosting, live sandboxes, real AMI/HES partner docs and legal flags remain founder-gated.
+3. Work left is **not** “build the purchase engine”. M1–M11, web, restyle, Auto-renew coming-soon, the customer security engine, P0–P4, B0–B6 are **merged**. This PR is **V0** (requirements trace). Next is **R1** (gateway contract v1.1). Do not mix R1 into this PR. Hosting, live sandboxes, real AMI/HES partner docs and legal flags remain founder-gated.
 4. Product truth: credit lands **on the meter**. `ACCEPTED ≠ CONFIRMED`. Keypad meters get STS fallback. **Do not invent AMI/HES APIs.**
 5. Do not commit secrets.
 
@@ -29,7 +29,8 @@
 | 12 | B3 NDPA account erasure | Eng | **Merged** — [PR #29](https://github.com/Teamthy/Meterly/pull/29). `0027_account_erasure.sql` **unapplied hosted**. |
 | 13 | B4 partner identity/access | Eng | **Merged** — [PR #30](https://github.com/Teamthy/Meterly/pull/30). `0028_partners.sql` **unapplied hosted**. |
 | 14 | B5 partner float + purchase API | Eng | **Merged** — [PR #31](https://github.com/Teamthy/Meterly/pull/31). `0029_partner_float.sql` **unapplied hosted**. |
-| 15 | B6 partner webhooks, SSRF, sandbox demo | Eng | **This PR** — `0030_partner_webhooks.sql` **unapplied hosted**. |
+| 15 | B6 partner webhooks, SSRF, sandbox demo | Eng | **Merged** — [PR #32](https://github.com/Teamthy/Meterly/pull/32). `0030_partner_webhooks.sql` **unapplied hosted**. |
+| 16 | V0 requirements trace + B tests | Eng | **This PR** — `docs/REQUIREMENTS_TRACE.md`. Migration `0031_audit_immutable.sql` **unapplied hosted**. Next is **R1** (gateway v1.1). Do not mix R1 into this PR. |
 
 ---
 

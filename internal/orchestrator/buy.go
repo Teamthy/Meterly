@@ -13,6 +13,7 @@ import (
 	"github.com/teamthy/meterly/internal/store"
 	"github.com/teamthy/meterly/internal/tariffs"
 	tx "github.com/teamthy/meterly/internal/transactions"
+	"github.com/teamthy/meterly/internal/uxcopy"
 )
 
 const recommendHorizonHours = 48.0
@@ -364,17 +365,17 @@ func QuoteConfirmation(q *tx.Quote, m *meters.Meter) Screen {
 	lines = append(lines,
 		ScreenLine{Label: "Tariff", Value: tariffView(disco, tariffs.NormalizeBand(band), kobo).Label},
 		ScreenLine{Label: "Electricity", Value: notifications.FormatNairaMinor(credit)},
-		ScreenLine{Label: "Units that will be served", Value: fmt.Sprintf("%.3f kWh", units)},
+		ScreenLine{Label: uxcopy.QuoteLineEstimatedUnits, Value: fmt.Sprintf("%.3f kWh", units)},
 	)
 	if q.DiscountMinor > 0 {
 		lines = append(lines, ScreenLine{Label: "Promo", Value: notifications.FormatNairaMinor(q.DiscountMinor) + " off"})
 	}
 	if q.Fee.Minor > 0 {
-		lines = append(lines, ScreenLine{Label: "Platform fee", Value: notifications.FormatNairaMinor(q.Fee.Minor)})
+		lines = append(lines, ScreenLine{Label: uxcopy.QuoteLineConvenienceFee, Value: notifications.FormatNairaMinor(q.Fee.Minor)})
 	} else {
-		lines = append(lines, ScreenLine{Label: "Platform fee", Value: "Waived"})
+		lines = append(lines, ScreenLine{Label: uxcopy.QuoteLineConvenienceFee, Value: "Waived"})
 	}
-	lines = append(lines, ScreenLine{Label: "You pay", Value: notifications.FormatNairaMinor(q.Total.Minor), Emphasis: true})
+	lines = append(lines, ScreenLine{Label: uxcopy.QuoteLineTotal, Value: notifications.FormatNairaMinor(q.Total.Minor), Emphasis: true})
 	sub := tariffs.DiscoName(disco)
 	if masked != "" {
 		sub = sub + " · " + masked
@@ -425,13 +426,14 @@ func CheckoutScreen(t *tx.Transaction, q *tx.Quote, m *meters.Meter) Screen {
 		{Label: "Distribution company", Value: tariffs.DiscoName(disco)},
 		{Label: "How credit arrives", Value: method},
 		{Label: "Tariff", Value: tariffView(disco, tariffs.NormalizeBand(band), kobo).Label},
-		{Label: "Units that will be served", Value: fmt.Sprintf("%.3f kWh", units)},
+		{Label: uxcopy.QuoteLineEstimatedUnits, Value: fmt.Sprintf("%.3f kWh", units)},
 		{Label: "Electricity", Value: notifications.FormatNairaMinor(t.Amount.Minor)},
 	}
 	if t.Fee.Minor > 0 {
-		lines = append(lines, ScreenLine{Label: "Platform fee", Value: notifications.FormatNairaMinor(t.Fee.Minor)})
+		lines = append(lines, ScreenLine{Label: uxcopy.QuoteLineConvenienceFee, Value: notifications.FormatNairaMinor(t.Fee.Minor)})
 	}
-	lines = append(lines, ScreenLine{Label: "Exact amount due", Value: notifications.FormatNairaMinor(t.Total.Minor), Emphasis: true})
+	lines = append(lines, ScreenLine{Label: uxcopy.QuoteLineTotal, Value: notifications.FormatNairaMinor(t.Total.Minor), Emphasis: true})
+	lines = append(lines, BuyerStatusLines(t)...)
 	title := "Checkout"
 	if masked != "" {
 		title = "Checkout · " + masked
@@ -443,6 +445,43 @@ func CheckoutScreen(t *tx.Transaction, q *tx.Quote, m *meters.Meter) Screen {
 		CtaLabel:   "Pay " + notifications.FormatNairaMinor(t.Total.Minor),
 		TotalMinor: t.Total.Minor,
 		Currency:   string(t.Total.Currency),
+	}
+}
+
+// BuyerStatusLines is the three labelled purchase-screen items (REQ-016).
+func BuyerStatusLines(t *tx.Transaction) []ScreenLine {
+	if t == nil {
+		return nil
+	}
+	pay := "waiting"
+	switch t.Payment {
+	case tx.PayConfirmed:
+		pay = uxcopy.PaymentConfirmed
+	case tx.PayFailed, tx.PayRefunded, tx.PayRefundPending:
+		pay = "failed"
+	}
+	token := "waiting"
+	switch {
+	case t.DeliveryMethod == tx.MethodRemote:
+		token = "not issued"
+	case t.Vending == tx.VendPending || t.Vending == tx.VendUnknown:
+		token = uxcopy.TokenBeingIssued
+	case t.Vending == tx.VendConfirmed:
+		token = "issued"
+	case t.Vending == tx.VendFailed:
+		token = "failed"
+	}
+	del := uxcopy.DeliveryWaiting
+	switch t.Delivery {
+	case tx.DelConfirmed:
+		del = "delivered"
+	case tx.DelFailed:
+		del = "failed"
+	}
+	return []ScreenLine{
+		{Label: uxcopy.PaymentLabel, Value: pay},
+		{Label: uxcopy.TokenLabel, Value: token},
+		{Label: uxcopy.DeliveryLabel, Value: del},
 	}
 }
 

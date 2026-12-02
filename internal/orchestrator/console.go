@@ -16,6 +16,7 @@ import (
 	"github.com/teamthy/meterly/internal/support"
 	"github.com/teamthy/meterly/internal/tariffs"
 	tx "github.com/teamthy/meterly/internal/transactions"
+	"github.com/teamthy/meterly/internal/uxcopy"
 )
 
 // westAfrica is Nigeria local time for operator-facing timestamps.
@@ -418,7 +419,7 @@ func txnRow(t *tx.Transaction) TxnRow {
 func overallLabel(s tx.Overall) string {
 	switch s {
 	case tx.OverallManualReview:
-		return "Manual review"
+		return uxcopy.HeldForReview
 	case tx.OverallPaymentPending:
 		return "Waiting for payment"
 	case tx.OverallVendingPending:

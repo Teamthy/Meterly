@@ -130,7 +130,7 @@ func (f *Fake) credit(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if rec, exists := f.byKey[req.IdempotencyKey]; exists {
-		writeJSON(w, 200, creditBody(rec))
+		writeJSON(w, http.StatusConflict, creditBody(rec))
 		return
 	}
 	if !eligibleLocked(f, req.MeterNumber) {

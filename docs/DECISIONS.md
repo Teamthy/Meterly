@@ -566,3 +566,16 @@ Reviewing PR #24 (P0–P4) found these, now fixed with tests on both stores:
 - **Wallet top-ups are idempotent.** `POST /v1/admin/reconciliation/wallet-topup` requires an `Idempotency-Key`. The ledger reference is derived from it, so a retry or double click books the money once, and the same key with a different amount returns 409.
 - **Risk rule changes are audited atomically.** The rule update and its audit row (with before/after values) commit in one transaction, and the update fails if the audit can't be written. Previously the audit was written separately and its error ignored.
 - **`internal/reconcile` tests leaked template databases** (no `TestMain` calling `pgtest.DropTemplate()`). Fixed.
+
+## Requirements v0.1 verification (V0)
+
+Trace: `docs/REQUIREMENTS_TRACE.md`. Named `TestREQ*` for every gap **B** row.
+
+- **Quote TTL is 10 minutes** (`DefaultConfig.QuoteTTL`, overridable with `QUOTE_TTL`). Expired quotes return the exact copy “This quote has expired. Please get a new quote.”
+- **VTpass wallet floor defaults to ₦500,000** (`VTPASS_WALLET_MIN_MINOR=50_000_000` kobo). Crossing it pauses vending and raises `VENDING_WALLET_LOW` within the same health check (≤ 5 minutes).
+- **Empty prepaid token is UNKNOWN**, not pending, and raises `EMPTY_TOKEN`. Resume re-queries; it never confirms a blank token.
+- **Buyer-facing strings** live in `internal/uxcopy` so HTTP, screens and tests cannot drift. R3/R4 copies are defined there now (second-device prompt, saved-meter limit, pause, waiting) even though those batches own the UX.
+- **`FEATURE_FIRST_PURCHASE_OFFER` defaults off** everywhere (Q4). Production also defaults Pay-for-Me, pots, AutoPower, Power Desk, USSD, WhatsApp, gift SMS, partner API and partner float off.
+- **Audit events are append-only in Postgres** (`0031_audit_immutable.sql`), matching ledger entries.
+- **HES duplicate credit POST returns HTTP 409**; the client issues one status query and does not create a second command.
+- **Q1 company legal name**, **Q2 invite list for the first 20**, **Q3 7-year financial retention**, **Q5 UUID account ids** (no Stele ID in V1), **Q6 balanced assignment** remain as the prompt defaults when those batches run.

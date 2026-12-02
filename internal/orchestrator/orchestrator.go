@@ -38,6 +38,7 @@ import (
 	"github.com/teamthy/meterly/internal/secure"
 	"github.com/teamthy/meterly/internal/store"
 	tx "github.com/teamthy/meterly/internal/transactions"
+	"github.com/teamthy/meterly/internal/uxcopy"
 )
 
 type Config struct {
@@ -70,7 +71,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		FeeMinor: 10000, MinAmountMinor: 50000, MaxAmountMinor: 50000000,
-		QuoteTTL: 15 * time.Minute, ProviderTimeout: 20 * time.Second, IdempotencyTTL: 24 * time.Hour,
+		QuoteTTL: 10 * time.Minute, ProviderTimeout: 20 * time.Second, IdempotencyTTL: 24 * time.Hour,
 		PaymentExpiry:          2 * time.Hour,
 		PotMaxHold:             72 * time.Hour,
 		AutoPowerDailyMaxMinor: 10000000, // ₦100,000.00/day default guard
@@ -92,7 +93,7 @@ const (
 var (
 	ErrAmountOutOfRange = errors.New("amount out of allowed range")
 	ErrNotEligible      = errors.New("meter is not eligible for remote credit delivery")
-	ErrQuoteExpired     = errors.New("quote expired or already used")
+	ErrQuoteExpired     = errors.New(uxcopy.QuoteExpired)
 	ErrQuoteNotFound    = errors.New("quote not found")
 	ErrPaymentMismatch  = errors.New("verified payment does not match the transaction")
 	ErrTokenUnavailable = errors.New("token not available for this transaction")
@@ -163,6 +164,9 @@ type Orchestrator struct {
 	pilotUserCap   int64
 	pilotGlobalCap int64
 	servicePaused  atomic.Bool
+
+	alertFn         func(OperatorAlert)
+	walletAlertSent bool
 }
 
 func New(cfg Config, st store.Store, reg *registry.Registry, box *secure.Box,
@@ -690,8 +694,17 @@ func (o *Orchestrator) applyVendResult(ctx context.Context, id uuid.UUID, res pr
 		// available; confirming then would hand the customer a blank token.
 		// Treat it as still pending so Resume re-queries later.
 		if strings.TrimSpace(res.Token) == "" && !o.isPostpaidMeter(ctx, id) {
-			o.log.Warn("vend reported success without a token; still pending", "txn", id)
-			return o.Get(ctx, id)
+			o.log.Warn("vend reported success without a token; marking UNKNOWN", "txn", id)
+			o.alert(OperatorAlert{Code: AlertEmptyToken, Detail: "vend success with empty token", TransactionID: id})
+			return o.mutate(ctx, id, func(t *tx.Transaction, r store.Repos) error {
+				if t.Vending != tx.VendPending && t.Vending != tx.VendUnknown {
+					return errSkip
+				}
+				if err := t.SetVending(tx.VendUnknown, "vend reported success without a token"); err != nil {
+					return err
+				}
+				return emit(ctx, r, "electricity.vending.unknown", t.ID, nil)
+			})
 		}
 		ct, err := o.box.Encrypt(res.Token)
 		if err != nil {

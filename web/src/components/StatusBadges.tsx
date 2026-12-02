@@ -63,6 +63,29 @@ export function StatusPill({
   );
 }
 
+function buyerPaymentLabel(payment: string): string {
+  const s = (payment || "").toUpperCase();
+  if (s === "CONFIRMED") return "confirmed";
+  if (s === "FAILED" || s === "REFUNDED" || s === "REFUND_PENDING") return "failed";
+  return "waiting";
+}
+
+function buyerTokenLabel(vending: string, method?: string): string {
+  if (method === "REMOTE") return "not issued";
+  const s = (vending || "").toUpperCase();
+  if (s === "PENDING" || s === "UNKNOWN") return "being issued";
+  if (s === "CONFIRMED") return "issued";
+  if (s === "FAILED") return "failed";
+  return "waiting";
+}
+
+function buyerDeliveryLabel(delivery: string): string {
+  const s = (delivery || "").toUpperCase();
+  if (s === "CONFIRMED") return "delivered";
+  if (s === "FAILED") return "failed";
+  return "waiting";
+}
+
 export function ThreeDimensionStatus({
   payment,
   vending,
@@ -76,6 +99,11 @@ export function ThreeDimensionStatus({
 }) {
   return (
     <div className="space-y-1.5">
+      <div className="space-y-0.5 text-xs font-medium text-stone-800">
+        <p>Payment: {buyerPaymentLabel(payment)}</p>
+        <p>Token: {buyerTokenLabel(vending, method)}</p>
+        <p>Delivery: {buyerDeliveryLabel(delivery)}</p>
+      </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <StatusPill prefix="Pay" status={payment} />
         <StatusPill prefix="Vend" status={vending} />
