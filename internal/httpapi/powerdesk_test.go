@@ -521,6 +521,11 @@ func TestPowerDeskBulkTopupFiveUnitsPartialFailureUnknownAndLedgerStatements(t *
 	forEachPDStore(t, func(t *testing.T, st store.Store) {
 		env := newPDEnv(t, st, false)
 		ctx := context.Background()
+		// Statements are keyed by Africa/Lagos month. Pin the clock so this
+		// case stays in 2026-11 regardless of when CI runs.
+		env.mu.Lock()
+		env.now = time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+		env.mu.Unlock()
 
 		ownerSub := "landlord-owner"
 		viewerSub := "landlord-accountant"

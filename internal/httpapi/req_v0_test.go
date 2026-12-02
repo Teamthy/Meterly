@@ -213,15 +213,9 @@ func TestREQ053_AuditAppendOnlyViaAPI(t *testing.T) {
 
 func TestUnsignedRemoteCreditWebhookRejected(t *testing.T) {
 	e := newReqHTTP(t)
-	payload, _ := json.Marshal(map[string]any{"event": "credit.confirmed", "command_id": "x"})
-	req, _ := http.NewRequest("POST", e.c.srv.URL+"/v1/webhooks/remote-credit/mockhes", bytes.NewReader(payload))
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 401 {
-		t.Fatalf("unsigned remote webhook %d", res.StatusCode)
+	code, body := e.c.do("POST", "/v1/webhooks/remote-credit/mockhes", "", map[string]any{"idempotency_key": "credit:x"}, nil)
+	if code != 401 {
+		t.Fatalf("unsigned remote webhook %d %v", code, body)
 	}
 }
 
@@ -240,7 +234,7 @@ func newReqHTTP(t *testing.T) *reqHTTP {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	o := orchestrator.New(orchestrator.DefaultConfig(), st, registry.New(st, box, vend, remote), box, pay, vend, remote, log)
 	s := &httpapi.Server{
-		O: o, Auth: auth.DevAuth{}, Payments: pay, Log: log,
+		O: o, Auth: auth.DevAuth{}, Payments: pay, Remote: remote, Log: log,
 		Dev: true, DevPay: pay, DevRemote: remote, PayForMeDisabled: true,
 	}
 	srv := httptest.NewServer(s.Routes())
