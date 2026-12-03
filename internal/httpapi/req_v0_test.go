@@ -213,9 +213,22 @@ func TestREQ053_AuditAppendOnlyViaAPI(t *testing.T) {
 
 func TestUnsignedRemoteCreditWebhookRejected(t *testing.T) {
 	e := newReqHTTP(t)
-	code, body := e.c.do("POST", "/v1/webhooks/remote-credit/mockhes", "", map[string]any{"idempotency_key": "credit:x"}, nil)
+	code, body := e.c.do("POST", "/v1/webhooks/remote-credit", "", map[string]any{"idempotency_key": "credit:x"}, nil)
 	if code != 401 {
 		t.Fatalf("unsigned remote webhook %d %v", code, body)
+	}
+}
+
+func TestREQ067_OldRemoteCreditWebhookPath404(t *testing.T) {
+	e := newReqHTTP(t)
+	for _, path := range []string{
+		"/v1/webhooks/remote-credit/heshttp",
+		"/v1/webhooks/remote-credit/mockhes",
+	} {
+		code, _ := e.c.do("POST", path, "", map[string]any{"idempotency_key": "credit:x"}, map[string]string{"X-Mock-Signature": "dev-signature"})
+		if code != 404 {
+			t.Fatalf("%s returned %d, want 404", path, code)
+		}
 	}
 }
 

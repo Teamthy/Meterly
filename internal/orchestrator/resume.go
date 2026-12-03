@@ -245,7 +245,7 @@ func (o *Orchestrator) backoff(attempts int) time.Duration {
 // attempt, so an outage the operator is managing never escalates.
 func (o *Orchestrator) schedule(ctx context.Context, id uuid.UUID, moved, paused bool) error {
 	now := o.Now()
-	var escalated bool
+	var escalated, remoteCredit bool
 	_, err := o.mutate(ctx, id, func(t *tx.Transaction, r store.Repos) error {
 		if t.Settled() {
 			return errSkip
@@ -266,6 +266,7 @@ func (o *Orchestrator) schedule(ctx context.Context, id uuid.UUID, moved, paused
 		unpaid := t.Payment == tx.PayCreated || t.Payment == tx.PayPending
 		if !unpaid && t.CheckAttempts >= o.cfg.ResumeMaxAttempts {
 			escalated = true
+			remoteCredit = t.DeliveryMethod == tx.MethodRemote
 			t.FlagForReview(fmt.Sprintf("automatic reconciliation exhausted after %d attempts", t.CheckAttempts))
 			return emit(ctx, r, "electricity.transaction.escalated", t.ID, map[string]any{"attempts": t.CheckAttempts})
 		}
@@ -274,6 +275,13 @@ func (o *Orchestrator) schedule(ctx context.Context, id uuid.UUID, moved, paused
 	if err == nil && escalated {
 		o.metrics.IncResumeEscalations()
 		o.log.Warn("transaction escalated to manual review", "txn", id, "metric", "resume_escalations_total")
+		if remoteCredit {
+			o.alert(OperatorAlert{
+				Code:          AlertRemoteCreditExhausted,
+				Detail:        "remote credit reconciliation exhausted",
+				TransactionID: id,
+			})
+		}
 	}
 	return err
 }

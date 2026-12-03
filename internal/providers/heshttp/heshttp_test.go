@@ -1,10 +1,13 @@
 package heshttp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,14 +17,38 @@ import (
 	"github.com/teamthy/meterly/internal/providers/heshttp/hestest"
 )
 
-func TestHESHTTPCreditAndWebhook(t *testing.T) {
-	const secret = "test-hes-hmac-secret"
-	fake := hestest.New(secret)
-	defer fake.Close()
-	c, err := heshttp.New(heshttp.Config{BaseURL: fake.URL, HMACSecret: secret, HTTPClient: &http.Client{Timeout: 5 * time.Second}})
+func testSecrets() (out, in string) {
+	return strings.Repeat("o", 32), strings.Repeat("i", 32)
+}
+
+func newPair(t *testing.T) (*hestest.Fake, *heshttp.Client) {
+	t.Helper()
+	out, in := testSecrets()
+	fake := hestest.New(out)
+	t.Cleanup(fake.Close)
+	c, err := heshttp.New(heshttp.Config{
+		BaseURL:            fake.URL,
+		OutboundHMACSecret: out,
+		InboundHMACSecret:  in,
+		HTTPClient:         &http.Client{Timeout: 5 * time.Second},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return fake, c
+}
+
+func signedWebhook(secret string, body []byte, at time.Time) *http.Request {
+	ts, sig := heshttp.SignAt(secret, http.MethodPost, heshttp.WebhookPath, "", body, at)
+	req := httptest.NewRequest(http.MethodPost, heshttp.WebhookPath, bytes.NewReader(body))
+	req.Header.Set(heshttp.TimestampHeader, ts)
+	req.Header.Set(heshttp.SignatureHeader, sig)
+	return req
+}
+
+func TestHESHTTPCreditAndWebhook(t *testing.T) {
+	_, in := testSecrets()
+	fake, c := newPair(t)
 
 	ctx := context.Background()
 	el, reach, err := c.CheckEligibility(ctx, "70011112222")
@@ -53,14 +80,13 @@ func TestHESHTTPCreditAndWebhook(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(map[string]string{"idempotency_key": req.IdempotencyKey})
-	hdr := http.Header{}
-	hdr.Set(heshttp.SignatureHeader, heshttp.Sign(secret, body))
-	wh, err := c.ParseWebhook(hdr, body)
+	wh, err := c.ParseWebhook(signedWebhook(in, body, time.Now()), body)
 	if err != nil || !wh.Relevant || wh.IdempotencyKey != req.IdempotencyKey {
 		t.Fatalf("webhook: %+v %v", wh, err)
 	}
-	hdr.Set(heshttp.SignatureHeader, "deadbeef")
-	if _, err := c.ParseWebhook(hdr, body); !errors.Is(err, providers.ErrBadSignature) {
+	bad := signedWebhook(in, body, time.Now())
+	bad.Header.Set(heshttp.SignatureHeader, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+	if _, err := c.ParseWebhook(bad, body); !errors.Is(err, providers.ErrBadSignature) {
 		t.Fatalf("forged webhook: %v", err)
 	}
 
@@ -71,14 +97,8 @@ func TestHESHTTPCreditAndWebhook(t *testing.T) {
 }
 
 func TestHESHTTPAmbiguousOnLostAck(t *testing.T) {
-	const secret = "test-hes-hmac-secret"
-	fake := hestest.New(secret)
-	defer fake.Close()
-	c, err := heshttp.New(heshttp.Config{BaseURL: fake.URL, HMACSecret: secret})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = c.InitiateCredit(context.Background(), providers.RemoteCreditRequest{
+	_, c := newPair(t)
+	_, err := c.InitiateCredit(context.Background(), providers.RemoteCreditRequest{
 		TransactionID: "txn-77", MeterNumber: "77011112222", Token: "tok",
 		Amount: money.New(100000, money.NGN), IdempotencyKey: "credit:bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
 	})

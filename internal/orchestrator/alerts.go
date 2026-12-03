@@ -5,8 +5,9 @@ import (
 )
 
 const (
-	AlertVendingWalletLow = "VENDING_WALLET_LOW"
-	AlertEmptyToken       = "EMPTY_TOKEN"
+	AlertVendingWalletLow      = "VENDING_WALLET_LOW"
+	AlertEmptyToken            = "EMPTY_TOKEN"
+	AlertRemoteCreditExhausted = "REMOTE_CREDIT_EXHAUSTED"
 )
 
 // OperatorAlert is an ops notification. It never includes tokens, meter
@@ -18,7 +19,7 @@ type OperatorAlert struct {
 }
 
 // SetOperatorAlerter registers the sink that receives operator alerts
-// (REQ-005, REQ-018). Nil discards them after a structured log line.
+// (REQ-005, REQ-018, REQ-061). Nil discards them after a structured log line.
 func (o *Orchestrator) SetOperatorAlerter(fn func(OperatorAlert)) {
 	if o == nil {
 		return

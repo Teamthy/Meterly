@@ -275,6 +275,39 @@ func (c *Client) eval(script, key string, args ...string) (any, error) {
 	return v, nil
 }
 
+// SetNX is SET key value NX EX ttlSeconds. It returns true if the key was
+// stored, false if it already existed. Used for HES replay detection.
+func (c *Client) SetNX(key, value string, ttl time.Duration) (bool, error) {
+	if ttl < time.Second {
+		ttl = time.Second
+	}
+	sec := strconv.Itoa(int(ttl / time.Second))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cmd := []string{"SET", key, value, "NX", "EX", sec}
+	if err := c.ensureLocked(); err != nil {
+		return false, err
+	}
+	v, err := c.roundTripLocked(cmd...)
+	if err != nil {
+		c.dropLocked()
+		if err2 := c.ensureLocked(); err2 != nil {
+			return false, err
+		}
+		v, err = c.roundTripLocked(cmd...)
+		if err != nil {
+			return false, err
+		}
+	}
+	if v == nil {
+		return false, nil
+	}
+	if s, ok := v.(string); ok && strings.EqualFold(s, "OK") {
+		return true, nil
+	}
+	return false, fmt.Errorf("redis setnx: %v", v)
+}
+
 func (c *Client) ensureLocked() error {
 	if c.c != nil {
 		return nil

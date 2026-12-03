@@ -579,3 +579,12 @@ Trace: `docs/REQUIREMENTS_TRACE.md`. Named `TestREQ*` for every gap **B** row.
 - **Audit events are append-only in Postgres** (`0031_audit_immutable.sql`), matching ledger entries.
 - **HES duplicate credit POST returns HTTP 409**; the client issues one status query and does not create a second command.
 - **Q1 company legal name**, **Q2 invite list for the first 20**, **Q3 7-year financial retention**, **Q5 UUID account ids** (no Stele ID in V1), **Q6 balanced assignment** remain as the prompt defaults when those batches run.
+
+## Gateway contract v1.1 (R1)
+
+- **Canonical HMAC** is `METHOD\npath\nquery\ntimestamp\nsha256hex(body)` (LF, uppercase method, raw query without `?`, Unix seconds). Headers `X-Meterly-Timestamp` and `X-Meterly-Signature`. GET `/credit` is signed; unsigned is HTTP 401.
+- **Replay:** reject `|now − ts| > 300s` and a signature already accepted in that window (HTTP 401). Seen signatures live in process memory and, when `REDIS_URL` is set, Redis `SET NX EX 300` (`meterly:hes:replay:<sig>`). Without Redis this is **per replica**.
+- **Secrets:** `REMOTE_HES_HMAC_OUTBOUND` (Meterly→partner) and `REMOTE_HES_HMAC_INBOUND` (partner→Meterly), min 32 bytes, per environment. `REMOTE_HES_HMAC_SECRET` is retired. A 31-byte value fails startup.
+- **Credit HTTP:** only 400 and 422 are definite `HES_REJECTED`. 409 → one status query, no new credit. Every other non-success is UNKNOWN. Resume escalates after `ResumeMaxAttempts` (12) and raises `REMOTE_CREDIT_EXHAUSTED`.
+- **Webhook** is `POST /v1/webhooks/remote-credit` (no provider slug). The old `/{provider}` path is 404.
+- **FallbackToToken** queries partner status first: only FAILED or NOT_FOUND; refused on CONFIRMED/ACCEPTED; same vended token; no second vend; reason required.

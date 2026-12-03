@@ -16,10 +16,6 @@ func (s *Server) remoteCreditWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "NOT_FOUND", "remote credit is not configured")
 		return
 	}
-	if r.PathValue("provider") != s.Remote.Name() {
-		writeErr(w, 404, "INVALID_REQUEST", "unknown provider")
-		return
-	}
 	parser, ok := s.Remote.(providers.RemoteCreditWebhookParser)
 	if !ok {
 		writeErr(w, 404, "NOT_FOUND", "remote credit webhooks are not supported by this provider")
@@ -30,7 +26,7 @@ func (s *Server) remoteCreditWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "INVALID_REQUEST", "unreadable body")
 		return
 	}
-	evt, err := parser.ParseWebhook(r.Header, body)
+	evt, err := parser.ParseWebhook(r, body)
 	if errors.Is(err, providers.ErrBadSignature) {
 		writeErr(w, 401, "UNAUTHENTICATED", "invalid webhook signature")
 		return

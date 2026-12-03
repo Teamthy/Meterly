@@ -239,8 +239,10 @@ type RemoteCreditWebhook struct {
 
 // RemoteCreditWebhookParser is optional. Adapters that can receive partner
 // callbacks implement it; in-process mocks used only in unit tests may not.
+// ParseWebhook authenticates using the incoming request line (method, path,
+// query) plus headers and body; callers must still GetCreditStatus.
 type RemoteCreditWebhookParser interface {
-	ParseWebhook(h http.Header, body []byte) (RemoteCreditWebhook, error)
+	ParseWebhook(r *http.Request, body []byte) (RemoteCreditWebhook, error)
 }
 
 // ---- Remote meter reading (AMI / HES) -------------------------------------

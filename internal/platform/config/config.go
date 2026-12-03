@@ -40,20 +40,22 @@ type Config struct {
 	PaymentProvider string // mock | paystack
 	VendingProvider string // mock | vtpass
 
-	PaystackSecretKey    string
-	PaystackBaseURL      string
-	PaystackCallbackURL  string
-	VTPassAPIKey         string
-	VTPassSecretKey      string
-	VTPassPublicKey      string
-	VTPassBaseURL        string
-	VTPassDefaultPhone   string
-	VTPassWalletMinMinor int64
-	RemoteProvider       string // mock | none | http
-	RemoteHESBaseURL     string
-	RemoteHESHMACSecret  string
-	MeterReadingProvider string // mock | none
-	ProviderEnvironment  string // SANDBOX | PRODUCTION
+	PaystackSecretKey     string
+	PaystackBaseURL       string
+	PaystackCallbackURL   string
+	VTPassAPIKey          string
+	VTPassSecretKey       string
+	VTPassPublicKey       string
+	VTPassBaseURL         string
+	VTPassDefaultPhone    string
+	VTPassWalletMinMinor  int64
+	RemoteProvider        string // mock | none | http
+	RemoteHESBaseURL      string
+	RemoteHESHMACSecret   string // retired; if set without directional secrets, startup fails
+	RemoteHESHMACOutbound string // Meterly → partner, min 32 bytes
+	RemoteHESHMACInbound  string // partner → Meterly, min 32 bytes
+	MeterReadingProvider  string // mock | none
+	ProviderEnvironment   string // SANDBOX | PRODUCTION
 
 	// Notification providers and gates (M5).
 	SMSProvider                 string // mock | africastalking | none
@@ -247,6 +249,8 @@ func Load(getenv func(string) string) (Config, error) {
 		RemoteProvider:         get("REMOTE_PROVIDER", map[bool]string{true: "mock", false: "none"}[Mode(get("MODE", "")) == Dev]),
 		RemoteHESBaseURL:       strings.TrimSpace(getenv("REMOTE_HES_BASE_URL")),
 		RemoteHESHMACSecret:    strings.TrimSpace(getenv("REMOTE_HES_HMAC_SECRET")),
+		RemoteHESHMACOutbound:  strings.TrimSpace(getenv("REMOTE_HES_HMAC_OUTBOUND")),
+		RemoteHESHMACInbound:   strings.TrimSpace(getenv("REMOTE_HES_HMAC_INBOUND")),
 		ProviderEnvironment:    get("PROVIDER_ENVIRONMENT", "SANDBOX"),
 		PaystackSecretKey:      getenv("PAYSTACK_SECRET_KEY"),
 		PaystackBaseURL:        get("PAYSTACK_BASE_URL", "https://api.paystack.co"),
@@ -651,14 +655,20 @@ func Load(getenv func(string) string) (Config, error) {
 	switch c.RemoteProvider {
 	case "mock", "none":
 	case "http":
-		if len(c.RemoteHESHMACSecret) < 16 {
-			errs = append(errs, errors.New("REMOTE_HES_HMAC_SECRET is required (min 16 characters) when REMOTE_PROVIDER=http"))
-		}
 		if c.RemoteHESBaseURL == "" {
 			errs = append(errs, errors.New("REMOTE_HES_BASE_URL is required when REMOTE_PROVIDER=http"))
 		}
 		if c.Mode != Dev && c.RemoteHESBaseURL != "" && !strings.HasPrefix(c.RemoteHESBaseURL, "https://") {
 			errs = append(errs, errors.New("REMOTE_HES_BASE_URL must be https outside dev"))
+		}
+		if (c.RemoteHESHMACOutbound == "" || c.RemoteHESHMACInbound == "") && c.RemoteHESHMACSecret != "" {
+			errs = append(errs, errors.New("REMOTE_HES_HMAC_SECRET is retired; set REMOTE_HES_HMAC_OUTBOUND and REMOTE_HES_HMAC_INBOUND (min 32 bytes each)"))
+		}
+		if len(c.RemoteHESHMACOutbound) < 32 {
+			errs = append(errs, errors.New("REMOTE_HES_HMAC_OUTBOUND is required (min 32 bytes) when REMOTE_PROVIDER=http"))
+		}
+		if len(c.RemoteHESHMACInbound) < 32 {
+			errs = append(errs, errors.New("REMOTE_HES_HMAC_INBOUND is required (min 32 bytes) when REMOTE_PROVIDER=http"))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("REMOTE_PROVIDER: unsupported value %q (available: mock, none, http)", c.RemoteProvider))

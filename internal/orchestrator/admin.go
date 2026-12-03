@@ -81,25 +81,77 @@ func (o *Orchestrator) RevealToken(ctx context.Context, id uuid.UUID, actor audi
 	return tok, t, err
 }
 
-// FallbackToToken is an operator action after a confirmed remote-delivery
-// failure: the already-vended token is released to the customer. STS tokens
-// are single-use per meter, so releasing it cannot double-credit.
+// FallbackToToken is an operator action after the partner status is FAILED
+// or NOT_FOUND: the already-vended single-use STS token is released to the
+// customer. No second vend is requested. A credit already CONFIRMED on the
+// meter cannot fall back (the token cannot be applied twice).
 func (o *Orchestrator) FallbackToToken(ctx context.Context, id uuid.UUID, actor audit.Actor) (*tx.Transaction, error) {
 	if err := checkActor(actor); err != nil {
 		return nil, err
 	}
+	cur, err := o.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Vending != tx.VendConfirmed || len(cur.TokenCiphertext) == 0 {
+		return nil, ErrTokenUnavailable
+	}
+	if cur.DeliveryMethod == tx.MethodToken && cur.Delivery == tx.DelConfirmed {
+		return cur, nil
+	}
+	if cur.Delivery == tx.DelConfirmed {
+		return nil, fmt.Errorf("%w: credit already confirmed on the meter", tx.ErrInvalidTransition)
+	}
+	if o.remote == nil {
+		return nil, ErrProviderDisabled
+	}
+	pctx, cancel := o.pctx(ctx)
+	res, err := o.remote.GetCreditStatus(pctx, creditKey(cur.ID))
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	switch res.Status {
+	case providers.CreditFailed, providers.CreditNotFound:
+	case providers.CreditConfirmed:
+		return nil, fmt.Errorf("%w: meter already confirmed the credit", tx.ErrInvalidTransition)
+	default:
+		return nil, fmt.Errorf("%w: fallback only when partner status is FAILED or NOT_FOUND", tx.ErrInvalidTransition)
+	}
 	t, err := o.mutate(ctx, id, func(t *tx.Transaction, r store.Repos) error {
-		if t.Delivery != tx.DelFailed {
+		if t.Vending != tx.VendConfirmed || len(t.TokenCiphertext) == 0 {
+			return ErrTokenUnavailable
+		}
+		if t.DeliveryMethod == tx.MethodToken && t.Delivery == tx.DelConfirmed {
+			return errSkip
+		}
+		if t.Delivery == tx.DelConfirmed {
+			return fmt.Errorf("%w: credit already confirmed on the meter", tx.ErrInvalidTransition)
+		}
+		switch t.Delivery {
+		case tx.DelFailed:
+			if err := t.SetDelivery(tx.DelPending, "fallback to token: "+actor.Reason); err != nil {
+				return err
+			}
+			t.DeliveryMethod = tx.MethodToken
+			if err := t.SetDelivery(tx.DelConfirmed, "token released"); err != nil {
+				return err
+			}
+		case tx.DelAccepted, tx.DelUnknown, tx.DelPending:
+			t.DeliveryMethod = tx.MethodToken
+			if err := t.SetDelivery(tx.DelConfirmed, "fallback to token: "+actor.Reason); err != nil {
+				return err
+			}
+		default:
 			return fmt.Errorf("%w: fallback only allowed after confirmed delivery failure", tx.ErrInvalidTransition)
 		}
-		if err := t.SetDelivery(tx.DelPending, "fallback to token: "+actor.Reason); err != nil {
-			return err
+		if t.ReviewReason != "" {
+			t.ReviewReason = ""
+			t.CheckAttempts = 0
 		}
-		t.DeliveryMethod = tx.MethodToken
-		if err := t.SetDelivery(tx.DelConfirmed, "token released"); err != nil {
-			return err
-		}
-		if err := r.Audit().Add(ctx, actor.Event("transaction.fallback_to_token", resourceTxn, t.ID, nil)); err != nil {
+		if err := r.Audit().Add(ctx, actor.Event("transaction.fallback_to_token", resourceTxn, t.ID, map[string]any{
+			"partner_status": string(res.Status),
+		})); err != nil {
 			return err
 		}
 		return emit(ctx, r, "token.available", t.ID, map[string]any{"fallback": true})
