@@ -154,7 +154,7 @@ func TestIssueQuotePackConfirmation(t *testing.T) {
 		}
 		foundUnits := false
 		for _, line := range conf.Lines {
-			if line.Label == "Units that will be served" && line.Value != "" {
+			if line.Label == "Estimated units" && line.Value != "" {
 				foundUnits = true
 			}
 		}

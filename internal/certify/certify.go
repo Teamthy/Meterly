@@ -124,6 +124,16 @@ func skipped(provider, scenario, reason string) Result {
 	return Result{Provider: provider, Scenario: scenario, Status: StatusSkipped, Detail: reason}
 }
 
+func aliasScenario(results []Result, provider, src, dest string) Result {
+	for _, r := range results {
+		if r.Provider == provider && r.Scenario == src {
+			r.Scenario = dest
+			return r
+		}
+	}
+	return skipped(provider, dest, "source scenario "+src+" missing")
+}
+
 func failed(provider, scenario, err string) Result {
 	return Result{Provider: provider, Scenario: scenario, Status: StatusFail, Error: err}
 }

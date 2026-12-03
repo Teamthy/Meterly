@@ -966,8 +966,8 @@ func TestPurchaseAndSelfRemovalSerialize(t *testing.T) {
 }
 
 // A provider can report "delivered" before the STS token exists (VTpass
-// requery). That must not confirm the vend with a blank token: it stays
-// pending, and Resume confirms it once the token is available.
+// requery). That must not confirm the vend with a blank token: it is
+// UNKNOWN (REQ-018), and Resume confirms it once the token is available.
 func TestVendSuccessWithoutTokenStaysPending(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		e.hv.rewrite = func(r providers.VendResult) providers.VendResult {
@@ -977,8 +977,8 @@ func TestVendSuccessWithoutTokenStaysPending(t *testing.T) {
 			return r
 		}
 		txn := e.buy(t, "u1", "45012345678", orchestrator.PrefToken)
-		if txn.Vending != tx.VendPending || txn.Delivery != tx.DelNotStarted {
-			t.Fatalf("blank-token success must stay pending, got %s/%s", txn.Vending, txn.Delivery)
+		if txn.Vending != tx.VendUnknown || txn.Delivery != tx.DelNotStarted {
+			t.Fatalf("blank-token success must be UNKNOWN, got %s/%s", txn.Vending, txn.Delivery)
 		}
 		if n := e.postings(t, txn.ID); n != 1 {
 			t.Fatalf("only the payment may be posted while the vend is pending, got %d postings", n)

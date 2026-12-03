@@ -577,7 +577,14 @@ export default function AdminConsolePage() {
                     {investigation.subtitle}
                   </p>
                 </div>
-                <StatusPill status={investigation.status} />
+                <div className="flex flex-col items-end gap-1">
+                  <StatusPill status={investigation.status} />
+                  {investigation.status_label ? (
+                    <p className="text-xs font-semibold text-stone-800">
+                      {investigation.status_label}
+                    </p>
+                  ) : null}
+                </div>
               </div>
 
               <ThreeDimensionStatus

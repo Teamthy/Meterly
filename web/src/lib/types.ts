@@ -406,6 +406,7 @@ export interface TransactionView {
   refund_amount_minor?: number;
   token_available?: boolean;
   credit_on_meter?: boolean;
+  buyer_status?: ScreenLine[];
 }
 
 /** Operator-attested AMI group (DisCo + digit prefix). Not a live HES session. */

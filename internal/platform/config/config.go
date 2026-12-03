@@ -75,6 +75,7 @@ type Config struct {
 	WhatsAppAPIVersion          string
 	WhatsAppBaseURL             string
 	FeatureGiftSMS              bool
+	FeatureFirstPurchaseOffer   bool
 	NotificationInterval        time.Duration
 	NotificationHMACRetention   time.Duration
 	RetentionOTP                time.Duration
@@ -320,6 +321,16 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("FEATURE_GIFT_SMS: must be true or false"))
 	}
 
+	// FEATURE_FIRST_PURCHASE_OFFER defaults off until counsel signs off (Q4).
+	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_FIRST_PURCHASE_OFFER"))) {
+	case "", "false", "0":
+		c.FeatureFirstPurchaseOffer = false
+	case "true", "1":
+		c.FeatureFirstPurchaseOffer = true
+	default:
+		errs = append(errs, fmt.Errorf("FEATURE_FIRST_PURCHASE_OFFER: must be true or false"))
+	}
+
 	// FEATURE_PAY_FOR_ME defaults to true in MODE=dev and false outside dev.
 	switch strings.ToLower(strings.TrimSpace(getenv("FEATURE_PAY_FOR_ME"))) {
 	case "":
@@ -549,10 +560,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	c.RateWritesPerMin = int(integer("RATE_LIMIT_WRITES_PER_MIN", 30))
 	c.RateAuthFailuresPerMin = int(integer("RATE_LIMIT_AUTH_FAILURES_PER_MIN", 20))
-	c.VTPassWalletMinMinor = integer("VTPASS_WALLET_MIN_MINOR", 0)
-	if c.VendingProvider == "vtpass" && strings.TrimSpace(getenv("VTPASS_WALLET_MIN_MINOR")) == "" {
-		c.VTPassWalletMinMinor = 5_000_000 // ₦50,000
-	}
+	c.VTPassWalletMinMinor = integer("VTPASS_WALLET_MIN_MINOR", 50_000_000) // ₦500,000 (REQ-005)
 	c.RateWebhooksPerMin = int(integer("RATE_LIMIT_WEBHOOKS_PER_MIN", 600))
 	c.RatePublicPayPerMin = int(integer("RATE_LIMIT_PUBLIC_PAY_PER_MIN", 60))
 	c.RatePublicLinkPerMin = int(integer("RATE_LIMIT_PUBLIC_LINK_PER_MIN", 10))

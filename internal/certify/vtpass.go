@@ -248,6 +248,27 @@ func VTPass(ctx context.Context, cfg VTPassConfig) []Result {
 		return []string{key}, nil
 	}))
 
+	out = append(out, timed(prov, "vend_definite_failure", func() ([]string, error) {
+		key := client.NewVendKey("certify-fail-"+newRef("v"), time.Now())
+		res, err := client.Vend(ctx, providers.VendRequest{
+			TransactionID: "certify-fail", MeterNumber: "9999999999999", DiscoCode: "IKEDC",
+			Amount: amount, IdempotencyKey: key, MeterType: "PREPAID", Phone: cfg.Phone,
+		})
+		if err == nil && res.Status == providers.VendSucceeded {
+			return []string{key}, errors.New("unexpected meter vended successfully")
+		}
+		if res.Status == providers.VendSucceeded {
+			return []string{key}, errors.New("definite failure path returned success")
+		}
+		return []string{key}, nil
+	}))
+
+	out = append(out,
+		aliasScenario(out, prov, "merchant_verify_prepaid", "meter_verification"),
+		aliasScenario(out, prov, "pay_prepaid_token", "vend_success"),
+		aliasScenario(out, prov, "requery_delivered", "status_query"),
+		aliasScenario(out, prov, "requery_not_found", "timeout_then_status_query_no_second_vend"),
+	)
 	return out
 }
 

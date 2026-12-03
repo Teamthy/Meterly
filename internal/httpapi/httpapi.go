@@ -38,6 +38,7 @@ import (
 	"github.com/teamthy/meterly/internal/store"
 	"github.com/teamthy/meterly/internal/tokenshares"
 	tx "github.com/teamthy/meterly/internal/transactions"
+	"github.com/teamthy/meterly/internal/uxcopy"
 )
 
 // Limits configures rate limiting. Zero values use the defaults.
@@ -696,7 +697,8 @@ func view(t *tx.Transaction) map[string]any {
 		"amount_minor": t.Amount.Minor, "fee_minor": t.Fee.Minor, "total_minor": t.Total.Minor, "currency": t.Total.Currency,
 		"units_kwh": t.UnitsKWh, "failure_code": t.FailureCode, "review_reason": t.ReviewReason, "checkout_url": t.CheckoutURL,
 		"token_available": tokenAvailable, "credit_on_meter": creditOnMeter,
-		"history": t.History, "created_at": t.CreatedAt, "updated_at": t.UpdatedAt,
+		"buyer_status": orchestrator.BuyerStatusLines(t),
+		"history":      t.History, "created_at": t.CreatedAt, "updated_at": t.UpdatedAt,
 	}
 }
 
@@ -945,7 +947,7 @@ func (s *Server) mapErr(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	switch {
 	case errors.Is(err, meters.ErrInvalidMeter):
-		writeErr(w, 422, "METER_VALIDATION_FAILED", "meter could not be validated with the provider")
+		writeErr(w, 422, "METER_VALIDATION_FAILED", uxcopy.MeterNotFound)
 	case errors.Is(err, meters.ErrCannotVend):
 		writeErr(w, 422, "METER_CANNOT_VEND", "this meter cannot be vended right now")
 	case errors.Is(err, meters.ErrSandboxMeter):
@@ -1007,7 +1009,9 @@ func (s *Server) mapErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, orchestrator.ErrAmountOutOfRange), errors.Is(err, orchestrator.ErrInvalidPreference),
 		errors.Is(err, orchestrator.ErrInvalidPack):
 		writeErr(w, 422, "INVALID_REQUEST", err.Error())
-	case errors.Is(err, orchestrator.ErrQuoteExpired), errors.Is(err, orchestrator.ErrQuoteNotFound):
+	case errors.Is(err, orchestrator.ErrQuoteExpired):
+		writeErr(w, 422, "QUOTE_EXPIRED", uxcopy.QuoteExpired)
+	case errors.Is(err, orchestrator.ErrQuoteNotFound):
 		writeErr(w, 422, "QUOTE_EXPIRED", err.Error())
 	case errors.Is(err, orchestrator.ErrCreditOnMeter):
 		writeErr(w, 409, "CREDIT_ON_METER", "credit is delivered to the meter; there is no keypad token until an operator falls back")

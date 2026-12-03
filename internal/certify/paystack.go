@@ -230,6 +230,13 @@ func Paystack(ctx context.Context, cfg PaystackConfig) []Result {
 		return nil, nil
 	}))
 
+	// REQ-002 names used as the certification report headings.
+	out = append(out,
+		aliasScenario(out, prov, "initialize_verify_success", "card_success"),
+		aliasScenario(out, prov, "failed_card", "card_decline"),
+		aliasScenario(out, prov, "webhook_signature", "webhook_valid_signature"),
+		aliasScenario(out, prov, "webhook_signature", "webhook_invalid_signature"),
+	)
 	return out
 }
 
