@@ -72,16 +72,16 @@ All **N**: cohort cap of 500, random 20%/40% assignment, caps and minimum, once 
 
 | REQ | Status | Note |
 |---|---|---|
-| 058 sign method, path, query, timestamp, body (both directions, including status GET) | **C** | Today: body only; status GET unsigned |
-| 059 timestamp, 300-second window, replay rejected | **N** | |
-| 060 secrets ≥ 32 bytes, separate per direction and environment | **C** | Today: ≥ 16 bytes, one secret |
-| 061 only 400 and 422 are definite rejections; 408, 429 and the rest are UNKNOWN | **C** | Today: any 4xx = rejected |
+| 058 sign method, path, query, timestamp, body (both directions, including status GET) | **B** | v1.1 canonical HMAC; GET `/credit` signed |
+| 059 timestamp, 300-second window, replay rejected | **B** | Memory + Redis when `REDIS_URL` is set |
+| 060 secrets ≥ 32 bytes, separate per direction and environment | **B** | `REMOTE_HES_HMAC_OUTBOUND` / `_INBOUND` |
+| 061 only 400 and 422 are definite rejections; 408, 429 and the rest are UNKNOWN | **B** | Plus max-attempts operator alert |
 | 062 409 triggers a status query | B | |
 | 063 webhook is a prompt only | B | Already the rule |
 | 064 delivered only on CONFIRMED | B | Already the rule |
-| 065 after the Operator check, the Buyer sees the same token | **C** | Today an operator "fallback to token" action exists; align its behaviour and permissions |
-| 066 contract v1.1 document | C | Update `docs/partner-pack/03_INTEGRATION_SPEC.md` |
-| 067 webhook path `/v1/webhooks/remote-credit`, old path 404 | **C** | Today `/v1/webhooks/remote-credit/{provider}` |
+| 065 after the Operator check, the Buyer sees the same token | **B** | `FallbackToToken` after FAILED or NOT_FOUND |
+| 066 contract v1.1 document | B | `docs/partner-pack/03_INTEGRATION_SPEC.md` |
+| 067 webhook path `/v1/webhooks/remote-credit`, old path 404 | **B** | |
 
 ## Cycle 8: partner kit and pilot controls
 

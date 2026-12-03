@@ -2,7 +2,7 @@
 
 **Source:** `docs/requirements/REQUIREMENTS_V0_1.md` (REQ-001–074).
 **Gap:** `docs/REQUIREMENTS_V0_1_GAP.md` against `85338b2`.
-**This PR (V0):** named tests for every **B** row; production-flag check; V0-allowed string/threshold fixes.
+**This PR (R1):** gateway contract v1.1 (REQ-058–067). V0 named tests remain.
 
 Status: **Verified** (named test asserts the acceptance criterion) · **Fixed in Rn** (scheduled) · **Blocked** (legal/keys/hosting).
 
@@ -56,11 +56,16 @@ Status: **Verified** (named test asserts the acceptance criterion) · **Fixed in
 | 055 UNKNOWN > 1 hour alert | Fixed in R4 | — | |
 | 056 logs contain no PII | Verified | `TestREQ056_LogsContainNoPII` | Outbox events. |
 | 057 restore drill | Verified | `TestREQ057_RestoreDrillScriptExists` | `scripts/restore-drill.sh` + `cmd/integrity`. Hosted run is founder-gated. |
-| 058–061 gateway signing/replay/secrets/4xx | Fixed in R1 | — | |
+| 058 canonical HMAC (method/path/query/timestamp/body), both ways, signed GET | Verified | `TestREQ058_ChangingAnyPartFailsVerification`, `TestREQ058_UnsignedStatusQuery401` | `internal/providers/heshttp`. |
+| 059 300s window + seen-signature replay | Verified | `TestREQ059_StaleTimestampRejected`, `TestREQ059_ReplayedSignatureRejected`, `TestREQ059_InboundWebhookReplayRejected` | Memory + Redis `SET NX` when `REDIS_URL` is set. |
+| 060 secrets ≥ 32 bytes, directional | Verified | `TestREQ060_Secret31BytesFailsToStart`, `TestREQ060_InboundSecretRejectedOnOutbound`, `TestREQ060_ClientRejectsShortSecret` | `REMOTE_HES_HMAC_OUTBOUND` / `_INBOUND`. |
+| 061 only 400/422 reject; other HTTP → UNKNOWN; max attempts alert | Verified | `TestREQ061_CreditHTTP400And422AreRejection`, `TestREQ061_RetryableHTTPIsUnknown`, `TestREQ061_CreditExhaustionRaisesOperatorAlert` | `REMOTE_CREDIT_EXHAUSTED`. |
 | 062 HTTP 409 → status query, no new credit | Verified | `TestREQ062_ConflictTriggersStatusQuery` | Fake returns 409 on duplicate idempotency key. |
-| 063 webhook is a prompt only | Verified | `TestREQ063_WebhookIsPromptOnly` | |
+| 063 webhook is a prompt only | Verified | `TestREQ063_WebhookIsPromptOnly`, `TestREQ063_WebhookClaimingConfirmedStillWaits` | |
 | 064 delivered only on CONFIRMED | Verified | `TestREQ064_DeliveredOnlyOnConfirmed` | |
-| 065–067 fallback token / contract v1.1 / webhook path | Fixed in R1 | — | Path `/v1/webhooks/remote-credit/{provider}` still in use. |
+| 065 fallback shows the same STS token, no second vend | Verified | `TestREQ065_FallbackFailedSameTokenNoSecondVend`, `TestREQ065_FallbackNotFoundSameTokenNoSecondVend`, `TestREQ065_FallbackRequiresReason`, `TestREQ065_FallbackRefusedWhenConfirmed` | `FallbackToToken` after FAILED or NOT_FOUND. |
+| 066 contract v1.1 document | Verified | `TestREQ066_ContractDocumentV11` | `docs/partner-pack/03_INTEGRATION_SPEC.md`. |
+| 067 webhook `/v1/webhooks/remote-credit`; old path 404 | Verified | `TestREQ067_OldRemoteCreditWebhookPath404` | `api/openapi.yaml` parity. |
 | 068–070 partner kit | Fixed in R2 | — | |
 | 071 pilot allow-list | Verified | `TestREQ071_PilotAllowList` | Unlisted → `ErrServicePaused`; listed remote meter is REMOTE. |
 | 072–074 pilot caps and weekly report | Fixed in R2 | — | |

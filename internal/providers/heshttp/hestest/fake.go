@@ -1,11 +1,10 @@
-// Package hestest is a stateful fake of Meterly's HES gateway contract.
-// It is not a Hexing/Conlog/Mojec simulator.
+// Package hestest is a stateful fake of Meterly's HES gateway contract v1.1.
+// It is not a Hexing/Conlog/Mojec simulator. It enforces canonical HMAC
+// signing (including GET /credit), the 300s replay window, and supports
+// fault injection for lost acknowledgements and HTTP status codes.
 package hestest
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/teamthy/meterly/internal/providers/heshttp"
 )
 
 type record struct {
@@ -27,19 +27,26 @@ type record struct {
 
 type Fake struct {
 	*httptest.Server
-	Secret string
+	Secret string // Meterly → partner (outbound) secret used to verify requests
 
-	mu       sync.Mutex
-	byKey    map[string]*record
-	eligible map[string]bool
-	Calls    int
+	mu         sync.Mutex
+	byKey      map[string]*record
+	eligible   map[string]bool
+	Calls      int
+	CreditN    int
+	StatusN    int
+	replay     *heshttp.MemoryReplay
+	now        func() time.Time
+	creditHTTP []int
+	loseNext   bool
 }
 
-func New(secret string) *Fake {
+func New(outboundSecret string) *Fake {
 	f := &Fake{
-		Secret:   secret,
+		Secret:   outboundSecret,
 		byKey:    map[string]*record{},
 		eligible: map[string]bool{},
+		replay:   heshttp.NewMemoryReplay(),
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
@@ -81,43 +88,91 @@ func (f *Fake) Has(key string) bool {
 	return ok
 }
 
+func (f *Fake) Stored() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.byKey)
+}
+
+// QueueCreditHTTP makes the next POST /credit return that status without
+// storing a command (used for 400/422/408/429/5xx matrices).
+func (f *Fake) QueueCreditHTTP(code int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.creditHTTP = append(f.creditHTTP, code)
+}
+
+// LoseNextAck stores the credit then replies HTTP 500 (lost acknowledgement).
+func (f *Fake) LoseNextAck() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loseNext = true
+}
+
+func (f *Fake) SetNow(now func() time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.now = now
+}
+
+func (f *Fake) clock() time.Time {
+	if f.now != nil {
+		return f.now()
+	}
+	return time.Now()
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.Calls++
 	f.mu.Unlock()
 
+	body, ok := f.verify(w, r)
+	if !ok {
+		return
+	}
+
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/eligibility":
-		f.eligibility(w, r)
+		f.eligibility(w, body)
 	case r.Method == http.MethodPost && r.URL.Path == "/credit":
-		f.credit(w, r)
+		f.mu.Lock()
+		f.CreditN++
+		f.mu.Unlock()
+		f.credit(w, body)
 	case r.Method == http.MethodGet && r.URL.Path == "/credit":
+		f.mu.Lock()
+		f.StatusN++
+		f.mu.Unlock()
 		f.status(w, r)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (f *Fake) eligibility(w http.ResponseWriter, r *http.Request) {
-	if !f.check(w, r, true) {
-		return
-	}
+func (f *Fake) eligibility(w http.ResponseWriter, body []byte) {
 	var req struct {
 		MeterNumber string `json:"meter_number"`
 	}
-	if json.NewDecoder(r.Body).Decode(&req) != nil {
+	if json.Unmarshal(body, &req) != nil {
 		http.Error(w, "bad json", 400)
 		return
 	}
-	ok := f.isEligible(req.MeterNumber)
-	writeJSON(w, 200, map[string]any{"eligible": ok, "reachable": ok})
+	okEl := f.isEligible(req.MeterNumber)
+	writeJSON(w, 200, map[string]any{"eligible": okEl, "reachable": okEl})
 }
 
-func (f *Fake) credit(w http.ResponseWriter, r *http.Request) {
-	body, ok := f.readSigned(w, r)
-	if !ok {
+func (f *Fake) credit(w http.ResponseWriter, body []byte) {
+	f.mu.Lock()
+	if len(f.creditHTTP) > 0 {
+		code := f.creditHTTP[0]
+		f.creditHTTP = f.creditHTTP[1:]
+		f.mu.Unlock()
+		http.Error(w, "fault", code)
 		return
 	}
+	f.mu.Unlock()
+
 	var req struct {
 		MeterNumber    string `json:"meter_number"`
 		IdempotencyKey string `json:"idempotency_key"`
@@ -144,7 +199,9 @@ func (f *Fake) credit(w http.ResponseWriter, r *http.Request) {
 		At:          time.Now().UTC(),
 	}
 	f.byKey[req.IdempotencyKey] = rec
-	if strings.HasPrefix(req.MeterNumber, "77") {
+	lose := f.loseNext || strings.HasPrefix(req.MeterNumber, "77")
+	f.loseNext = false
+	if lose {
 		rec.Status = "CONFIRMED"
 		writeJSON(w, 500, map[string]any{"status": "CONFIRMED"})
 		return
@@ -177,34 +234,24 @@ func eligibleLocked(f *Fake, meter string) bool {
 	return strings.HasPrefix(meter, "7")
 }
 
-func (f *Fake) check(w http.ResponseWriter, r *http.Request, signed bool) bool {
-	if !signed {
-		return true
-	}
-	body, ok := f.readSigned(w, r)
-	if !ok {
-		return false
-	}
-	r.Body = io.NopCloser(strings.NewReader(string(body)))
-	return true
-}
-
-func (f *Fake) readSigned(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+func (f *Fake) verify(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "read", 400)
 		return nil, false
 	}
-	got, err := hex.DecodeString(r.Header.Get("X-Meterly-Signature"))
-	if err != nil || len(got) == 0 {
-		http.Error(w, "sig", 401)
+	path := r.URL.EscapedPath()
+	if path == "" {
+		path = r.URL.Path
+	}
+	ts := r.Header.Get(heshttp.TimestampHeader)
+	sig := r.Header.Get(heshttp.SignatureHeader)
+	if !heshttp.Verify(f.Secret, r.Method, path, r.URL.RawQuery, ts, sig, raw, f.clock(), heshttp.ReplayWindow) {
+		http.Error(w, "sig", http.StatusUnauthorized)
 		return nil, false
 	}
-	mac := hmac.New(sha256.New, []byte(f.Secret))
-	mac.Write(raw)
-	want := mac.Sum(nil)
-	if !hmac.Equal(got, want) {
-		http.Error(w, "sig", 401)
+	if f.replay != nil && f.replay.Remember(strings.TrimSpace(sig), heshttp.ReplayWindow) {
+		http.Error(w, "replay", http.StatusUnauthorized)
 		return nil, false
 	}
 	return raw, true

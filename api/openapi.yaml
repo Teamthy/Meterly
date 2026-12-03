@@ -1366,24 +1366,31 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/webhooks/remote-credit/{provider}:
+  /v1/webhooks/remote-credit:
     parameters:
-      - name: provider
-        in: path
+      - $ref: "#/components/parameters/CorrelationIDHeader"
+      - name: X-Meterly-Timestamp
+        in: header
         required: true
-        description: Active remote-credit provider slug (`mockhes` or `heshttp`).
+        description: Unix seconds used in the v1.1 canonical HMAC string. Rejected if more than 300 seconds from the verifier clock.
         schema:
           type: string
-      - $ref: "#/components/parameters/CorrelationIDHeader"
+      - name: X-Meterly-Signature
+        in: header
+        required: true
+        description: Lowercase hex HMAC-SHA256 of the v1.1 canonical string (method, path, query, timestamp, sha256hex of body) using the inbound secret.
+        schema:
+          type: string
     post:
       operationId: receiveRemoteCreditWebhook
       tags: [Webhooks]
       summary: Receive an HMAC-authenticated HES confirmation hint and trigger GetCreditStatus
       description: |
-        The body is never trusted for delivery outcome. Meterly looks up the
-        transaction from `idempotency_key` (`credit:<txn-uuid>`) and queries
-        the HES. ACCEPTED is not delivered; only CONFIRMED means credit is on
-        the meter.
+        Gateway contract v1.1. The body is never trusted for delivery outcome.
+        Meterly looks up the transaction from `idempotency_key` (`credit:<txn-uuid>`)
+        and queries the HES. ACCEPTED is not delivered; only CONFIRMED means credit
+        is on the meter. The previous path `/v1/webhooks/remote-credit/{provider}`
+        returns HTTP 404.
       security: []
       requestBody:
         required: true

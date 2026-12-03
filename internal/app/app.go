@@ -201,7 +201,11 @@ func BuildWithOptions(ctx context.Context, cfg config.Config, log *slog.Logger, 
 			a.mockRemote = mock.NewRemoteCredit()
 			rawRemote = a.mockRemote
 		case "http":
-			rc, err := heshttp.New(heshttp.Config{BaseURL: cfg.RemoteHESBaseURL, HMACSecret: cfg.RemoteHESHMACSecret})
+			rc, err := heshttp.New(heshttp.Config{
+				BaseURL:            cfg.RemoteHESBaseURL,
+				OutboundHMACSecret: cfg.RemoteHESHMACOutbound,
+				InboundHMACSecret:  cfg.RemoteHESHMACInbound,
+			})
 			if err != nil {
 				return fail(err)
 			}
@@ -254,6 +258,9 @@ func BuildWithOptions(ctx context.Context, cfg config.Config, log *slog.Logger, 
 		}
 		a.redis = rc
 		log.Info("rate limits shared via redis")
+		if hc, ok := a.remoteRaw.(*heshttp.Client); ok {
+			hc.SetReplay(heshttp.Layered(heshttp.NewMemoryReplay(), &heshttp.RedisReplay{NX: a.redis}))
+		}
 	}
 
 	reg := registry.New(a.Store, box, vend, remote)

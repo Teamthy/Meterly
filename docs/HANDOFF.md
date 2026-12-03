@@ -1,13 +1,13 @@
 # Handoff
 
 > Read this first (`CLAUDE.md`). Then check it against `git log` and open PRs — it can go stale.
-> **Last updated:** 2026-11-23 (V0 requirements trace). North star locked: no-keypad + auto-recharge, **no backing out**. Operating pack: `docs/LAUNCH.md`, `RUNBOOK.md`, `LEGAL.md`, `OUTREACH.md`, `BUDGET.md`. **Merged to `main`:** M1–M11, security engine, P0–P4, B0–B6. **This PR is V0** (requirements trace + named B tests + V0-allowed copy/threshold fixes). Next: R1 gateway contract v1.1 (`docs/prompts/MASTER_PROMPT_V1_COMPLETE.md`). Providers **not certified** (no sandbox keys).
+> **Last updated:** 2026-11-23 (R1 gateway contract v1.1). North star locked: no-keypad + auto-recharge, **no backing out**. Operating pack: `docs/LAUNCH.md`, `RUNBOOK.md`, `LEGAL.md`, `OUTREACH.md`, `BUDGET.md`. **Merged to `main`:** M1–M11, security engine, P0–P4, B0–B6, V0. **This PR is R1** (gateway contract v1.1, REQ-058–067). Next: R2 partner kit (`docs/prompts/MASTER_PROMPT_V1_COMPLETE.md`). Providers **not certified** (no sandbox keys).
 
 ## 0. Start here
 
 1. Read **Invariants** (§4) before touching orchestrator, store, or providers.
 2. Branch: `arena/7cc28241-meterly`. **Do not switch branches.**
-3. Work left is **not** “build the purchase engine”. M1–M11, web, restyle, Auto-renew coming-soon, the customer security engine, P0–P4, B0–B6 are **merged**. This PR is **V0** (requirements trace). Next is **R1** (gateway contract v1.1). Do not mix R1 into this PR. Hosting, live sandboxes, real AMI/HES partner docs and legal flags remain founder-gated.
+3. Work left is **not** “build the purchase engine”. M1–M11, web, restyle, Auto-renew coming-soon, the customer security engine, P0–P4, B0–B6, V0 are **merged**. This PR is **R1** (gateway contract v1.1). Do not mix R2 into this PR. Hosting, live sandboxes, real AMI/HES partner docs and legal flags remain founder-gated.
 4. Product truth: credit lands **on the meter**. `ACCEPTED ≠ CONFIRMED`. Keypad meters get STS fallback. **Do not invent AMI/HES APIs.**
 5. Do not commit secrets.
 
@@ -30,7 +30,8 @@
 | 13 | B4 partner identity/access | Eng | **Merged** — [PR #30](https://github.com/Teamthy/Meterly/pull/30). `0028_partners.sql` **unapplied hosted**. |
 | 14 | B5 partner float + purchase API | Eng | **Merged** — [PR #31](https://github.com/Teamthy/Meterly/pull/31). `0029_partner_float.sql` **unapplied hosted**. |
 | 15 | B6 partner webhooks, SSRF, sandbox demo | Eng | **Merged** — [PR #32](https://github.com/Teamthy/Meterly/pull/32). `0030_partner_webhooks.sql` **unapplied hosted**. |
-| 16 | V0 requirements trace + B tests | Eng | **This PR** — `docs/REQUIREMENTS_TRACE.md`. Migration `0031_audit_immutable.sql` **unapplied hosted**. Next is **R1** (gateway v1.1). Do not mix R1 into this PR. |
+| 16 | V0 requirements trace + B tests | Eng | **Merged** — [PR #35](https://github.com/Teamthy/Meterly/pull/35). Migration `0031_audit_immutable.sql` **unapplied hosted**. |
+| 17 | R1 gateway contract v1.1 (REQ-058–067) | Eng | **This PR** — canonical HMAC, 300s replay, 32-byte directional secrets, 400/422 vs UNKNOWN, webhook `/v1/webhooks/remote-credit`. Next is **R2**. Do not mix R2 into this PR. |
 
 ---
 
@@ -315,6 +316,8 @@ UI: **More → Security** (`/security`).
 ---
 
 ## 14. Session log (newest first)
+
+- **2026-11-23: R1 gateway contract v1.1 (REQ-058–067).** Canonical HMAC-SHA256 over `METHOD\npath\nquery\ntimestamp\nsha256hex(body)` both ways including signed GET `/credit`; headers `X-Meterly-Timestamp` / `X-Meterly-Signature`; 300s replay (memory + Redis `SET NX` when `REDIS_URL` is set; without Redis, per replica). Secrets `REMOTE_HES_HMAC_OUTBOUND` / `REMOTE_HES_HMAC_INBOUND` min 32 bytes; 31-byte and retired `REMOTE_HES_HMAC_SECRET` fail startup. Only HTTP 400/422 reject a credit; 409 → one status query and no new credit; other non-success → UNKNOWN. Resume max attempts raises `REMOTE_CREDIT_EXHAUSTED`. Webhook `POST /v1/webhooks/remote-credit`; old `/{provider}` is 404. `FallbackToToken` after partner FAILED or NOT_FOUND, same STS token, no second vend. Spec `docs/partner-pack/03_INTEGRATION_SPEC.md` is v1.1. Named `TestREQ058`–`067`. Unverified: `go test` in this sandbox (no Go toolchain); CI with `DATABASE_URL`. Blocked: hosted migrate; R2 partner kit. Do not mix R2 into this PR.
 
 - **2026-11-29: landing PR #32 (B6) with its CI fix.** PR #32's `test` job was red: `internal/partners` webhook tests enqueued deliveries for random transaction IDs; PostgreSQL enforces `partner_webhook_deliveries.transaction_id → electricity_transactions(id)`, the memory store does not. The schema is right (a delivery always belongs to a real transaction); the tests now seed a real one (`seedWebhookTxn`). Reproduced locally first (3 failures, postgres subtests only), then fixed. Verified: full suite with `-race` and `DATABASE_URL` on memory and PostgreSQL 16, all packages ok; gofmt and vet clean; no leftover test databases. This branch merges PR #32's branch plus the fix because that branch can't be pushed to from this session. Unverified: nothing new live; hosted `0018`–`0030` still unapplied. Gotcha: a memory-store pass does not prove an FK is satisfied; always run the PostgreSQL side.
 

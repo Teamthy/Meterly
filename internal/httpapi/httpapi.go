@@ -246,7 +246,7 @@ func (s *Server) Routes() http.Handler {
 	s.supportRoutes(mux, user, write)
 
 	mux.HandleFunc("POST /v1/payments/webhooks/{provider}", s.limited(s.hooks, s.paymentWebhook))
-	mux.HandleFunc("POST /v1/webhooks/remote-credit/{provider}", s.limited(s.hooks, s.remoteCreditWebhook))
+	mux.HandleFunc("POST /v1/webhooks/remote-credit", s.limited(s.hooks, s.remoteCreditWebhook))
 	mux.HandleFunc("GET /v1/notifications/inbound/{provider}", s.limited(s.hooks, s.notificationInboundChallenge))
 	mux.HandleFunc("POST /v1/notifications/inbound/{provider}", s.limited(s.hooks, s.notificationInbound))
 

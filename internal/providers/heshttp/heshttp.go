@@ -2,13 +2,16 @@
 //
 // This is NOT a Hexing, Conlog, Mojec or DisCo AMI client. Those vendor
 // APIs are not documented here and must not be invented. heshttp speaks
-// Meterly's outbound HES gateway contract so that:
+// Meterly's outbound HES gateway contract v1.1 so that:
 //
 //   - a partner can implement a thin gateway in front of their HES, or
 //   - we can later write a vendor-specific translator that still satisfies
 //     providers.RemoteCreditProvider.
 //
-// Contract (all JSON, HMAC-SHA256 hex in X-Meterly-Signature over the raw body):
+// Contract (JSON, HMAC-SHA256 over the canonical string
+// method\npath\nquery\ntimestamp\nsha256hex(body); headers
+// X-Meterly-Timestamp and X-Meterly-Signature; 300s replay window;
+// 32-byte secrets per direction):
 //
 //	POST {base}/eligibility  {"meter_number":"..."}
 //	  → {"eligible":true,"reachable":true}
@@ -23,20 +26,20 @@
 //
 // Inbound confirmation (partner → Meterly):
 //
-//	POST /v1/webhooks/remote-credit/heshttp
+//	POST /v1/webhooks/remote-credit
 //	  {"idempotency_key":"credit:<txn-uuid>"}
 //
-// Timeouts, 5xx and empty bodies on InitiateCredit are providers.ErrAmbiguous.
-// GetCreditStatus network errors are returned as-is (safe to retry; no send).
-// Status ACCEPTED is not delivered. Only CONFIRMED means the meter acknowledged.
+// Only HTTP 400 and 422 on InitiateCredit are a definite rejection.
+// HTTP 409 triggers one status query and no new credit. Every other
+// non-success (401, 403, 404, 408, 429, 5xx, empty body, network) is
+// providers.ErrAmbiguous. GetCreditStatus network errors are returned
+// as-is. Status ACCEPTED is not delivered. Only CONFIRMED means the
+// meter acknowledged.
 package heshttp
 
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,69 +54,78 @@ import (
 )
 
 const (
-	Name             = "heshttp"
-	SignatureHeader  = "X-Meterly-Signature"
-	defaultTimeout   = 20 * time.Second
-	maxBody          = 1 << 20
-	minHMACSecretLen = 16
+	defaultTimeout = 20 * time.Second
+	maxBody        = 1 << 20
 )
 
 type Config struct {
-	BaseURL    string
-	HMACSecret string
-	HTTPClient *http.Client
+	BaseURL            string
+	OutboundHMACSecret string // Meterly → partner
+	InboundHMACSecret  string // partner → Meterly
+	HTTPClient         *http.Client
+	Replay             ReplayCache
+	Now                func() time.Time
 }
 
 type Client struct {
 	base   string
-	secret []byte
+	out    []byte
+	in     []byte
 	http   *http.Client
+	replay ReplayCache
+	nowFn  func() time.Time
 }
 
 func New(cfg Config) (*Client, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	secret := strings.TrimSpace(cfg.HMACSecret)
+	out := strings.TrimSpace(cfg.OutboundHMACSecret)
+	in := strings.TrimSpace(cfg.InboundHMACSecret)
 	if base == "" {
 		return nil, errors.New("heshttp: BaseURL is required")
 	}
-	if len(secret) < minHMACSecretLen {
-		return nil, errors.New("heshttp: HMACSecret must be at least 16 characters")
+	if len(out) < MinHMACSecretLen {
+		return nil, errors.New("heshttp: OutboundHMACSecret must be at least 32 bytes")
+	}
+	if len(in) < MinHMACSecretLen {
+		return nil, errors.New("heshttp: InboundHMACSecret must be at least 32 bytes")
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: defaultTimeout}
 	}
-	return &Client{base: base, secret: []byte(secret), http: hc}, nil
+	replay := cfg.Replay
+	if replay == nil {
+		replay = NewMemoryReplay()
+	}
+	return &Client{
+		base:   base,
+		out:    []byte(out),
+		in:     []byte(in),
+		http:   hc,
+		replay: replay,
+		nowFn:  cfg.Now,
+	}, nil
 }
 
 func (c *Client) Name() string { return Name }
 
-func Sign(secret string, body []byte) string {
-	m := hmac.New(sha256.New, []byte(secret))
-	m.Write(body)
-	return hex.EncodeToString(m.Sum(nil))
+// SetReplay replaces the inbound replay cache (used to attach Redis).
+func (c *Client) SetReplay(r ReplayCache) {
+	if c == nil || r == nil {
+		return
+	}
+	c.replay = r
 }
 
-func (c *Client) sign(body []byte) string {
-	m := hmac.New(sha256.New, c.secret)
-	m.Write(body)
-	return hex.EncodeToString(m.Sum(nil))
-}
-
-func (c *Client) checkSig(header string, body []byte) bool {
-	got, err := hex.DecodeString(strings.TrimSpace(header))
-	if err != nil || len(got) == 0 {
-		return false
+func (c *Client) now() time.Time {
+	if c != nil && c.nowFn != nil {
+		return c.nowFn()
 	}
-	want, err := hex.DecodeString(c.sign(body))
-	if err != nil {
-		return false
-	}
-	return hmac.Equal(got, want)
+	return time.Now()
 }
 
 func (c *Client) CheckEligibility(ctx context.Context, meterNumber string) (bool, *bool, error) {
-	raw, status, err := c.do(ctx, http.MethodPost, "/eligibility", map[string]any{"meter_number": meterNumber}, true)
+	raw, status, err := c.do(ctx, http.MethodPost, "/eligibility", nil, map[string]any{"meter_number": meterNumber}, "", true)
 	if err != nil {
 		return false, nil, err
 	}
@@ -142,15 +154,18 @@ func (c *Client) InitiateCredit(ctx context.Context, req providers.RemoteCreditR
 		"currency":        req.Amount.Currency,
 		"idempotency_key": req.IdempotencyKey,
 	}
-	raw, status, err := c.doWithIdempotency(ctx, http.MethodPost, "/credit", body, req.IdempotencyKey, true)
+	raw, status, err := c.do(ctx, http.MethodPost, "/credit", nil, body, req.IdempotencyKey, true)
 	if err != nil {
 		return providers.RemoteCreditResult{}, err
 	}
-	if status == http.StatusConflict {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return providers.RemoteCreditResult{Status: providers.CreditFailed, FailureCode: "HES_REJECTED"}, nil
+	case http.StatusConflict:
 		return c.GetCreditStatus(ctx, req.IdempotencyKey)
 	}
-	if status >= 400 && status < 500 {
-		return providers.RemoteCreditResult{Status: providers.CreditFailed, FailureCode: "HES_REJECTED"}, nil
+	if status >= 400 {
+		return providers.RemoteCreditResult{}, fmt.Errorf("%w: heshttp credit HTTP %d", providers.ErrAmbiguous, status)
 	}
 	res, err := decodeCredit(raw)
 	if err != nil {
@@ -161,9 +176,12 @@ func (c *Client) InitiateCredit(ctx context.Context, req providers.RemoteCreditR
 
 func (c *Client) GetCreditStatus(ctx context.Context, idempotencyKey string) (providers.RemoteCreditResult, error) {
 	q := url.Values{"idempotency_key": {idempotencyKey}}
-	raw, status, err := c.do(ctx, http.MethodGet, "/credit?"+q.Encode(), nil, false)
+	raw, status, err := c.do(ctx, http.MethodGet, "/credit", q, nil, "", false)
 	if err != nil {
 		return providers.RemoteCreditResult{}, err
+	}
+	if status == http.StatusUnauthorized {
+		return providers.RemoteCreditResult{}, fmt.Errorf("heshttp status HTTP %d", status)
 	}
 	if status == http.StatusNotFound {
 		return providers.RemoteCreditResult{Status: providers.CreditNotFound}, nil
@@ -178,8 +196,20 @@ func (c *Client) GetCreditStatus(ctx context.Context, idempotencyKey string) (pr
 	return res, nil
 }
 
-func (c *Client) ParseWebhook(h http.Header, body []byte) (providers.RemoteCreditWebhook, error) {
-	if !c.checkSig(h.Get(SignatureHeader), body) {
+func (c *Client) ParseWebhook(r *http.Request, body []byte) (providers.RemoteCreditWebhook, error) {
+	if r == nil {
+		return providers.RemoteCreditWebhook{}, providers.ErrBadSignature
+	}
+	path := r.URL.EscapedPath()
+	if path == "" {
+		path = r.URL.Path
+	}
+	ts := r.Header.Get(TimestampHeader)
+	sig := r.Header.Get(SignatureHeader)
+	if !Verify(string(c.in), r.Method, path, r.URL.RawQuery, ts, sig, body, c.now(), ReplayWindow) {
+		return providers.RemoteCreditWebhook{}, providers.ErrBadSignature
+	}
+	if c.replay != nil && c.replay.Remember(strings.TrimSpace(sig), ReplayWindow) {
 		return providers.RemoteCreditWebhook{}, providers.ErrBadSignature
 	}
 	var evt struct {
@@ -216,11 +246,7 @@ func decodeCredit(raw []byte) (providers.RemoteCreditResult, error) {
 	return res, nil
 }
 
-func (c *Client) do(ctx context.Context, method, path string, payload any, ambiguousOnNet bool) ([]byte, int, error) {
-	return c.doWithIdempotency(ctx, method, path, payload, "", ambiguousOnNet)
-}
-
-func (c *Client) doWithIdempotency(ctx context.Context, method, path string, payload any, idem string, ambiguousOnNet bool) ([]byte, int, error) {
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, payload any, idem string, ambiguousOnNet bool) ([]byte, int, error) {
 	var body []byte
 	if payload != nil {
 		var err error
@@ -229,18 +255,22 @@ func (c *Client) doWithIdempotency(ctx context.Context, method, path string, pay
 			return nil, 0, err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
+	full := c.base + path
+	if len(query) > 0 {
+		full += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, full, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(SignatureHeader, c.sign(body))
 	}
 	if idem != "" {
 		req.Header.Set("Idempotency-Key", idem)
 	}
+	c.stamp(req, body)
 	observability.InjectHTTP(ctx, req.Header)
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -270,3 +300,18 @@ func (c *Client) doWithIdempotency(ctx context.Context, method, path string, pay
 	}
 	return raw, res.StatusCode, nil
 }
+
+func (c *Client) stamp(req *http.Request, body []byte) {
+	path := req.URL.EscapedPath()
+	if path == "" {
+		path = req.URL.Path
+	}
+	ts, sig := SignAt(string(c.out), req.Method, path, req.URL.RawQuery, body, c.now())
+	req.Header.Set(TimestampHeader, ts)
+	req.Header.Set(SignatureHeader, sig)
+}
+
+var (
+	_ providers.RemoteCreditProvider      = (*Client)(nil)
+	_ providers.RemoteCreditWebhookParser = (*Client)(nil)
+)

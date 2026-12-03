@@ -428,10 +428,17 @@ func (r *RemoteCredit) GetCreditStatus(_ context.Context, key string) (providers
 	return providers.RemoteCreditResult{Status: providers.CreditNotFound}, nil
 }
 
+// Drop removes a stored credit command (tests for partner NOT_FOUND).
+func (r *RemoteCredit) Drop(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.credits, key)
+}
+
 // ParseWebhook accepts the same dev signature as mock payments. The body is
 // only a hint; callers must GetCreditStatus.
-func (r *RemoteCredit) ParseWebhook(h http.Header, body []byte) (providers.RemoteCreditWebhook, error) {
-	if h.Get("X-Mock-Signature") != "dev-signature" {
+func (r *RemoteCredit) ParseWebhook(req *http.Request, body []byte) (providers.RemoteCreditWebhook, error) {
+	if req == nil || req.Header.Get("X-Mock-Signature") != "dev-signature" {
 		return providers.RemoteCreditWebhook{}, providers.ErrBadSignature
 	}
 	var evt struct {

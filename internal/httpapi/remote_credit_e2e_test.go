@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/teamthy/meterly/internal/auth"
 	"github.com/teamthy/meterly/internal/httpapi"
@@ -68,12 +69,18 @@ func TestRemoteCreditOnMeterWebhook(t *testing.T) {
 			t.Fatalf("token while remote in flight: %d %v", code, tok)
 		}
 
-		if code, _ := c.do("POST", "/v1/webhooks/remote-credit/mockhes", "", map[string]any{"idempotency_key": "credit:" + id}, nil); code != 401 {
+		if code, _ := c.do("POST", "/v1/webhooks/remote-credit", "", map[string]any{"idempotency_key": "credit:" + id}, nil); code != 401 {
 			t.Fatalf("unsigned remote webhook: %d", code)
+		}
+		if code, _ := c.do("POST", "/v1/webhooks/remote-credit", "", map[string]any{"idempotency_key": "credit:" + id, "status": "CONFIRMED"}, map[string]string{"X-Mock-Signature": "dev-signature"}); code != 200 {
+			t.Fatalf("prompt webhook %d", code)
+		}
+		if code, got := c.do("GET", "/v1/electricity/transactions/"+id, "ada", nil, nil); code != 200 || got["delivery_status"] != "ACCEPTED" {
+			t.Fatalf("webhook body must not confirm delivery: %d %v", code, got)
 		}
 
 		remote.Settle()
-		if code, _ := c.do("POST", "/v1/webhooks/remote-credit/mockhes", "", map[string]any{"idempotency_key": "credit:" + id}, map[string]string{"X-Mock-Signature": "dev-signature"}); code != 200 {
+		if code, _ := c.do("POST", "/v1/webhooks/remote-credit", "", map[string]any{"idempotency_key": "credit:" + id}, map[string]string{"X-Mock-Signature": "dev-signature"}); code != 200 {
 			t.Fatalf("remote webhook %d", code)
 		}
 		code, got = c.do("GET", "/v1/electricity/transactions/"+id, "ada", nil, nil)
@@ -87,10 +94,10 @@ func TestRemoteCreditOnMeterWebhook(t *testing.T) {
 }
 
 func TestHESHTTPAdapterEndToEnd(t *testing.T) {
-	const secret = "e2e-hes-hmac-secret"
-	fake := hestest.New(secret)
+	out, in := strings.Repeat("o", 32), strings.Repeat("i", 32)
+	fake := hestest.New(out)
 	t.Cleanup(fake.Close)
-	clientHES, err := heshttp.New(heshttp.Config{BaseURL: fake.URL, HMACSecret: secret})
+	clientHES, err := heshttp.New(heshttp.Config{BaseURL: fake.URL, OutboundHMACSecret: out, InboundHMACSecret: in})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +140,11 @@ func TestHESHTTPAdapterEndToEnd(t *testing.T) {
 	fake.Settle()
 	body := map[string]any{"idempotency_key": "credit:" + id}
 	raw, _ := json.Marshal(body)
-	sig := heshttp.Sign(secret, raw)
-	if code, _ := c.do("POST", "/v1/webhooks/remote-credit/heshttp", "", body, map[string]string{"X-Meterly-Signature": sig}); code != 200 {
+	ts, sig := heshttp.SignAt(in, "POST", heshttp.WebhookPath, "", raw, time.Now())
+	if code, _ := c.do("POST", "/v1/webhooks/remote-credit", "", body, map[string]string{
+		heshttp.TimestampHeader: ts,
+		heshttp.SignatureHeader: sig,
+	}); code != 200 {
 		t.Fatalf("heshttp webhook %d", code)
 	}
 	code, got = c.do("GET", "/v1/electricity/transactions/"+id, "ada", nil, nil)

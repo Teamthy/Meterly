@@ -382,17 +382,41 @@ func TestRemoteHTTPConfig(t *testing.T) {
 	if _, err := Load(env(map[string]string{"MODE": "dev", "REMOTE_PROVIDER": "http"})); err == nil || !strings.Contains(err.Error(), "REMOTE_HES") {
 		t.Fatalf("http remote without URL/secret must fail: %v", err)
 	}
+	out, in := strings.Repeat("o", 32), strings.Repeat("i", 32)
 	c, err := Load(env(map[string]string{
-		"MODE":                   "dev",
-		"REMOTE_PROVIDER":        "http",
-		"REMOTE_HES_BASE_URL":    "http://127.0.0.1:9099",
-		"REMOTE_HES_HMAC_SECRET": "integration-hmac-secret",
+		"MODE":                     "dev",
+		"REMOTE_PROVIDER":          "http",
+		"REMOTE_HES_BASE_URL":      "http://127.0.0.1:9099",
+		"REMOTE_HES_HMAC_OUTBOUND": out,
+		"REMOTE_HES_HMAC_INBOUND":  in,
 	}))
-	if err != nil || c.RemoteProvider != "http" {
+	if err != nil || c.RemoteProvider != "http" || c.RemoteHESHMACOutbound != out || c.RemoteHESHMACInbound != in {
 		t.Fatalf("http remote: err=%v cfg=%+v", err, c)
 	}
 	if _, err := Load(env(map[string]string{"MODE": "dev", "REMOTE_PROVIDER": "hexing"})); err == nil || !strings.Contains(err.Error(), "REMOTE_PROVIDER") {
 		t.Fatalf("invented vendor remote must fail: %v", err)
+	}
+}
+
+func TestREQ060_Secret31BytesFailsToStart(t *testing.T) {
+	_, err := Load(env(map[string]string{
+		"MODE":                     "dev",
+		"REMOTE_PROVIDER":          "http",
+		"REMOTE_HES_BASE_URL":      "http://127.0.0.1:9099",
+		"REMOTE_HES_HMAC_OUTBOUND": strings.Repeat("o", 31),
+		"REMOTE_HES_HMAC_INBOUND":  strings.Repeat("i", 32),
+	}))
+	if err == nil || !strings.Contains(err.Error(), "REMOTE_HES_HMAC_OUTBOUND") {
+		t.Fatalf("31-byte outbound secret must fail to start: %v", err)
+	}
+	_, err = Load(env(map[string]string{
+		"MODE":                   "dev",
+		"REMOTE_PROVIDER":        "http",
+		"REMOTE_HES_BASE_URL":    "http://127.0.0.1:9099",
+		"REMOTE_HES_HMAC_SECRET": strings.Repeat("x", 32),
+	}))
+	if err == nil || !strings.Contains(err.Error(), "retired") {
+		t.Fatalf("retired single secret must fail: %v", err)
 	}
 }
 
