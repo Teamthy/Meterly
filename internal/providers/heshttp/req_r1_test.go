@@ -151,6 +151,31 @@ func TestREQ059_ReplayedSignatureRejected(t *testing.T) {
 	}
 }
 
+func TestREQ059_SameSecondRetryIsNotReplay(t *testing.T) {
+	_, c := newPair(t)
+	ctx := context.Background()
+	el, _, err := c.CheckEligibility(ctx, "70011112222")
+	if err != nil || !el {
+		t.Fatalf("first eligibility: %v %v", el, err)
+	}
+	el, _, err = c.CheckEligibility(ctx, "70011112222")
+	if err != nil || !el {
+		t.Fatalf("same-second eligibility must not look like a replay: %v %v", el, err)
+	}
+	req := creditReq("credit:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "70011112222")
+	first, err := c.InitiateCredit(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := c.InitiateCredit(ctx, req)
+	if err != nil {
+		t.Fatalf("same-second credit retry: %v", err)
+	}
+	if again.ProviderRef != first.ProviderRef {
+		t.Fatalf("retry must 409+requery, %s vs %s", again.ProviderRef, first.ProviderRef)
+	}
+}
+
 func TestREQ059_InboundWebhookReplayRejected(t *testing.T) {
 	_, in := testSecrets()
 	_, c := newPair(t)
