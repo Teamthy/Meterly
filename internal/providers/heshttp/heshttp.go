@@ -68,12 +68,13 @@ type Config struct {
 }
 
 type Client struct {
-	base   string
-	out    []byte
-	in     []byte
-	http   *http.Client
-	replay ReplayCache
-	nowFn  func() time.Time
+	base    string
+	out     []byte
+	in      []byte
+	http    *http.Client
+	replay  ReplayCache
+	nowFn   func() time.Time
+	outSeen *MemoryReplay
 }
 
 func New(cfg Config) (*Client, error) {
@@ -98,12 +99,13 @@ func New(cfg Config) (*Client, error) {
 		replay = NewMemoryReplay()
 	}
 	return &Client{
-		base:   base,
-		out:    []byte(out),
-		in:     []byte(in),
-		http:   hc,
-		replay: replay,
-		nowFn:  cfg.Now,
+		base:    base,
+		out:     []byte(out),
+		in:      []byte(in),
+		http:    hc,
+		replay:  replay,
+		nowFn:   cfg.Now,
+		outSeen: NewMemoryReplay(),
 	}, nil
 }
 
@@ -306,7 +308,19 @@ func (c *Client) stamp(req *http.Request, body []byte) {
 	if path == "" {
 		path = req.URL.Path
 	}
-	ts, sig := SignAt(string(c.out), req.Method, path, req.URL.RawQuery, body, c.now())
+	// Timestamp is Unix seconds, so two calls in the same second with the
+	// same method/path/query/body would share a signature. Partners reject
+	// seen signatures (REQ-059). Bump the timestamp so a legitimate retry
+	// or re-validation is not treated as a replay.
+	unix := c.now().UTC().Unix()
+	var ts, sig string
+	for i := 0; i < int(ReplayWindow.Seconds())+1; i++ {
+		ts, sig = SignAt(string(c.out), req.Method, path, req.URL.RawQuery, body, time.Unix(unix, 0).UTC())
+		if c.outSeen == nil || !c.outSeen.Remember(sig, ReplayWindow) {
+			break
+		}
+		unix++
+	}
 	req.Header.Set(TimestampHeader, ts)
 	req.Header.Set(SignatureHeader, sig)
 }
